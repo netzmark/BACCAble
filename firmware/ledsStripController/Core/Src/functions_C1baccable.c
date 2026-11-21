@@ -16,8 +16,6 @@
 #include "uds_parameters.h"
 	/* @netzmark: END */
  
-#if defined(C1baccable)
- 
 	/* @netzmark: to create multi parameters screens */
 #if defined(C1baccable)
     uint32_t lastDisplayUpdateTime = 0;
@@ -41,7 +39,8 @@
 #endif
 #endif
     /* @netzmark: END */
- 
+
+#if defined(C1baccable)
 	void C1baccableInitCheck(){
 		#ifndef DISABLE_LOW_CONSUME
 			lowConsume_init();
@@ -91,6 +90,8 @@
 		//elm327CheckActivationTimeout()). The two modes share the single usb cdc port, so they are mutually
 		//exclusive: the setup menu already clears one when the other is enabled, this is just the safety net.
 		elm327FunctionEnabled=(uint8_t)readFromFlash(32);
+		dnaMemoryFunctionEnabled=(uint8_t)readFromFlash(33); //read again at every wake up, see dnaMemoryProcess() //DNA memory 18/10/2026
+		reverseMuteFunctionEnabled = (uint8_t)readFromFlash(34); //@netzmark MUTE_ON_REVERSE menu
 		if(elm327FunctionEnabled && snifferFunctionEnabled==0) elm327Start();
 		//arise trigger to notify enabled functions to slave boards with dedicated messages,after some seconds
 		allProcessorsWakeupTime=currentTime;
@@ -241,15 +242,123 @@
 			elm327ActivationTime=currentTime;
 			return;
 		}
-		if(currentTime-elm327ActivationTime<SNIFFER_ACTIVATION_TIMEOUT_MS) return; //still within the grace window
-		elm327Stop(); //host never showed up, or went away: back to being a plain baccable
+		//usb suspend guard 25/10/2026 - dev_state has left CONFIGURED. If the host had already enumerated us and
+		//then went quiet (a routine PC side usb suspend, or an unplug: indistinguishable here, no vbus sensing),
+		//hold the mode for ELM327_SUSPEND_HOLD_MS before giving up. During the hold elm327InUse stays 1, so
+		//lowConsume keeps blocking sleep on its own - no other change is needed. If instead the host never
+		//configured us at all, keep the short SNIFFER_ACTIVATION_TIMEOUT_MS give up window as before.
+		uint32_t graceWindow = elm327ActivationConfirmed ? ELM327_SUSPEND_HOLD_MS : SNIFFER_ACTIVATION_TIMEOUT_MS;
+		if(currentTime-elm327ActivationTime<graceWindow) return; //still within the grace window
+		elm327Stop(); //host never showed up, or stayed away past the guard: back to being a plain baccable
 	}
 	//elm327 function 26/08/2026 - END
- 
+
+	//exhaust valves memory 11/10/2026 - double click on the release button / menu item: toggles what the user wants.
+	//With the engine running it is applied at once (QV: UDS override sequence, chinese valves: radiocontrol button);
+	//with the engine off it is only remembered: C1baccablePeriodicCheck applies it as soon as the engine rotates.
+	//applies exhaustValvesOpenRequested, only with the engine running (with the engine off it is applied when it rotates).
+	//reassert=1: the chinese valves button is pressed even if they are believed to be already in that position (the
+	//drive style may have changed while baccable could not see it) //exhaust valves DR 11/10/2026
+	static void exhaustValvesApply(uint8_t reassert){
+		if(currentRpmSpeed<=EXHAUST_VALVES_ENGINE_RUNNING_RPM) return; //engine off or cranking: applied when it runs //exhaust valves rpm 400 11/10/2026
+		if(exhaustValvesOpenRequested){
+			if(ForceQVexhaustValveOpened==0) ForceQVexhaustValveOpened=1; //start override sequence
+			if(chineseValveIsOpened==0 || reassert) ChineseExhaustValveRequest='O'; //open request
+		}else{
+			if(ForceQVexhaustValveOpened!=0) ForceQVexhaustValveOpened=4; //return control to ecu
+			if(chineseValveIsOpened || reassert) ChineseExhaustValveRequest='C'; //close request
+		}
+	}
+
+	void exhaustValvesToggle(void){
+		exhaustValvesOpenRequested=!exhaustValvesOpenRequested;
+		SNIFFER_DEBUG2(0x2600, exhaustValvesOpenRequested, currentRpmSpeed); //exhaust valves: user toggle. v1=1 open requested, 0 close requested, v2=rpm (up to 400: only remembered, applied when the engine runs) //exhaust valves memory 11/10/2026
+		exhaustValvesApply(0);
+	}
+
+	//exhaust valves DR 11/10/2026 - function value 2 ("Exhaust Flap DR"): called for every drive style message (0x384).
+	//When the drive style changes the valves follow it: Dynamic or Race open, Natural or All Weather close. With the engine
+	//off it is only remembered (applied when the engine rotates, see C1baccablePeriodicCheck). After the engine started
+	//again (exhaustValvesReassert) the first drive style received sets the valves again even if it did not change: it may
+	//have changed while baccable could not see it. The double click / menu toggle still works, until the next change.
+	void exhaustValvesOnDNAmode(uint8_t mode){
+		if(QV_exhaust_flap_function_enabled!=2){
+			exhaustValvesDNAmode=0xFF; //when value 2 is selected, the current drive style is applied at once
+			exhaustValvesReassert=0;
+			return;
+		}
+		uint8_t wantOpen;
+		if(mode==0x08 || mode==0x30) wantOpen=1;		//Dynamic, Race
+		else if(mode==0x00 || mode==0x10) wantOpen=0;	//Natural, All Weather
+		else return;									//unknown value: nothing changes
+		if(mode==exhaustValvesDNAmode && !exhaustValvesReassert) return;
+		uint8_t reassert=exhaustValvesReassert;
+		exhaustValvesReassert=0;
+		exhaustValvesDNAmode=mode;
+		exhaustValvesOpenRequested=wantOpen;
+		SNIFFER_DEBUG2(0x2603, ((uint32_t)reassert<<8)|mode, ((uint32_t)wantOpen<<16)|(currentRpmSpeed>0xFFFF ? 0xFFFF : currentRpmSpeed)); //exhaust valves: drive style applied (Exhaust Flap DR). v1=byte1 1 if re-asserted after the engine started, byte0 drive style (0x00 N, 0x08 D, 0x10 A, 0x30 R), v2=high 16 bit 1 open / 0 close, low 16 bit rpm (up to 400: only remembered)
+		exhaustValvesApply(reassert);
+	}
+
+	//DNA memory 18/10/2026 - BEGIN
+	//The drive style in use with the engine running is memorized (frozen below DNA_MEMORY_ENGINE_RUNNING_RPM, so the
+	//style the BCM may set while the engine stops is not taken). After the car slept (wake up from low consume), at the
+	//first engine start, after DNA_MEMORY_SETTLE_MS, if the drive style is not the memorized one BH is asked once to
+	//set it: the DNA selector (DSCM, 0x256) is on the BH bus. Then nothing more until the car sleeps again: the user is
+	//free to change the drive style, and the new choice is memorized. A stop of the Start&Stop does not arm the restore.
+	static char dnaMemoryLetter(uint8_t mode){ //0x384 code -> letter sent to BH, 0 if unknown
+		switch(mode){
+			case 0x10: return 'A';
+			case 0x00: return 'N';
+			case 0x08: return 'D';
+			case 0x30: return 'R';
+			default:   return 0;
+		}
+	}
+
+	static void dnaMemoryProcess(void){
+		if(dnaMemoryWakeUp){ //the car just woke up: setting read from flash again, restore armed
+			dnaMemoryWakeUp=0;
+			dnaMemoryFunctionEnabled=(uint8_t)readFromFlash(33);
+			dnaMemoryRestoreArmed=1;
+		}
+		if(!dnaMemoryFunctionEnabled){
+			dnaMemoryRestoreArmed=0;
+			return;
+		}
+		if(currentRpmSpeed<=DNA_MEMORY_ENGINE_RUNNING_RPM){ //engine off: memory frozen
+			dnaMemoryEngineOnTime=0;
+			return;
+		}
+		if(dnaMemoryEngineOnTime==0) dnaMemoryEngineOnTime=currentTime;
+		uint8_t letter=dnaMemoryLetter(currentDNAmode);
+		if(dnaMemoryRestoreArmed){
+			if(currentTime-dnaMemoryEngineOnTime<DNA_MEMORY_SETTLE_MS) return; //the BCM is still setting its start drive style
+			dnaMemoryRestoreArmed=0; //one attempt only for each wake up
+			char wanted=dnaMemoryLetter(dnaMemoryStyle);
+			if(wanted && letter && dnaMemoryStyle!=currentDNAmode){
+				uint8_t tmpArr[3]={BhBusID,BHcmdDnaMemoryRestore,(uint8_t)wanted};
+				addToUARTSendQueue(tmpArr, 3);
+				dnaMemoryCommandTime=currentTime;
+				SNIFFER_DEBUG2(0x2800, dnaMemoryStyle, currentDNAmode); //DNA memory: restore requested to BH. v1=memorized style, v2=current style (0x00 N, 0x08 D, 0x10 A, 0x30 R)
+			}else{
+				SNIFFER_DEBUG2(0x2801, dnaMemoryStyle, currentDNAmode); //DNA memory: nothing to restore (same style, or none memorized). v1=memorized style (0xFF none), v2=current style
+			}
+			return;
+		}
+		if(dnaMemoryCommandTime){
+			if(currentTime-dnaMemoryCommandTime<DNA_MEMORY_RESTORE_HOLD_MS) return; //BH is moving the selector: intermediate styles are not memorized
+			dnaMemoryCommandTime=0;
+		}
+		if(letter) dnaMemoryStyle=currentDNAmode;
+	}
+	//DNA memory 18/10/2026 - END
+
 	void C1baccablePeriodicCheck(){
 		#ifndef DISABLE_LOW_CONSUME
 			lowConsume_process();
 		#endif
+		dnaMemoryProcess(); //DNA memory 18/10/2026
  
 		/*  @netzmark - to cheat IBS */
 		static uint8_t function_ibs_cheat_enabled = 1; //to test the function only
@@ -344,7 +453,7 @@
 					exhaustValveMosfetCommandTime = 0;
 				}
 			}
- 
+
 			// if a request to press the button on the radiocontrol was made
 			if (ChineseExhaustValveRequest){ //O=open, C=close, 0x00=none
 			    HAL_GPIO_WritePin(Q10mosfet_Port,(ChineseExhaustValveRequest == 'O') ? Q10mosfet_Pin : Q11mosfet_Pin,GPIO_PIN_SET); //close transistor (press button)
@@ -352,15 +461,40 @@
 			    exhaustValveMosfetCommandTime = currentTime; //store time when button was pressed
 			    ChineseExhaustValveRequest = 0; //mark the request as executed
 			}
- 
+
 			// if valve was open and engine had been shutted off
 			if (chineseValveIsOpened && currentRpmSpeed == 0){
 			    HAL_GPIO_WritePin(Q11mosfet, GPIO_PIN_SET); //close transistor
 			    exhaustValveMosfetCommandTime = currentTime; //store time when button was pressed
 			    chineseValveIsOpened = 0; //update valves status
 			}
- 
- 
+
+			//exhaust valves memory 11/10/2026 - with the engine off the valves are closed (above for the chinese valves, in
+			//the QV sequence below), so that no message is sent on the bus with the car off, but exhaustValvesOpenRequested
+			//is kept: as soon as the engine rotates again the valves are opened again. The chinese valves wait for the
+			//radiocontrol button of the closing to be released (exhaustValveMosfetCommandTime==0).
+			//exhaust valves DR 11/10/2026 - engine started again: with value 2 the next drive style received sets the valves
+			//(open or close) again, and the restore below waits for it (no opening on an old drive style)
+			//exhaust valves rpm 400 11/10/2026 - "running" above EXHAUST_VALVES_ENGINE_RUNNING_RPM (not while cranking), "stopped"
+			//only at rpm 0, as the closing above: between 1 and 400 rpm nothing changes (no toggling around the threshold)
+			if (currentRpmSpeed > EXHAUST_VALVES_ENGINE_RUNNING_RPM && !exhaustValvesEngineRunning){
+				exhaustValvesEngineRunning = 1;
+				if (QV_exhaust_flap_function_enabled == 2) exhaustValvesReassert = 1;
+			}
+			if (currentRpmSpeed == 0) exhaustValvesEngineRunning = 0;
+
+			if (exhaustValvesOpenRequested && currentRpmSpeed > EXHAUST_VALVES_ENGINE_RUNNING_RPM && !exhaustValvesReassert){ //exhaust valves DR 11/10/2026
+				if (ForceQVexhaustValveOpened == 0){
+					ForceQVexhaustValveOpened = 1; //start override sequence
+					SNIFFER_DEBUG1(0x2601, currentRpmSpeed); //exhaust valves: QV override (re)started, the user wants them open. v1=rpm //exhaust valves memory 11/10/2026
+				}
+				if (chineseValveIsOpened == 0 && ChineseExhaustValveRequest == 0 && exhaustValveMosfetCommandTime == 0){
+					ChineseExhaustValveRequest = 'O'; //open request
+					SNIFFER_DEBUG1(0x2602, currentRpmSpeed); //exhaust valves: chinese valves open button pressed, the user wants them open. v1=rpm //exhaust valves memory 11/10/2026
+				}
+			}
+
+
 			switch(ForceQVexhaustValveOpened){
 				case 1: //send connection request
 				case 2: //send presence
@@ -461,6 +595,11 @@
 					snifferActivationTime=currentTime; //sniffer function 24/08/2026
 				}
 				addToUARTSendQueue(tmpArr7, 2);
+
+				//notify to BH the reverse audio mute function status //@netzmark MUTE_ON_REVERSE menu
+				uint8_t tmpArr8[2]={BhBusID, BHcmdFunctReverseMuteDisabled};
+				if(reverseMuteFunctionEnabled) tmpArr8[1]=BHcmdFunctReverseMuteEnabled;
+				addToUARTSendQueue(tmpArr8, 2);
 			}
 		}
  
@@ -474,7 +613,25 @@
 				}
 			}
 		}
- 
+
+		//dyno debug 04/10/2026 - 4wd and dyno status changes, detected here in the main loop: _4wd_disabled is written by the
+		//menu, the engine off logic and the sequence below, DynoModeEnabledOnMaster by the uart rx interrupt (no tracing allowed there)
+		if(_4wd_disabled!=snifferLast4wdDisabled){
+			SNIFFER_DEBUG2(0x2300, snifferLast4wdDisabled, ((uint32_t)function_4wd_disabler_enabled<<8)|_4wd_disabled); //4wd: status changed. v1=old, v2=new (byte1=function enabled, byte0=_4wd_disabled; 1 = ECU reset loop running) //dyno debug 04/10/2026
+			snifferLast4wdDisabled=_4wd_disabled;
+		}
+		if(DynoModeEnabledOnMaster!=snifferLastDynoEnabledOnMaster){
+			SNIFFER_DEBUG2(0x2301, DynoModeEnabledOnMaster, _4wd_disabled); //4wd: dyno status reported by C2 changed. v1=new dyno status, v2=current _4wd_disabled //dyno debug 04/10/2026
+			snifferLastDynoEnabledOnMaster=DynoModeEnabledOnMaster;
+		}
+
+		faultsAbsProcess(); //ABS faults sent by C2 for Read Faults //readFaults ABS 10/10/2026
+		//readFaults debug 05/10/2026 - read faults state changes, detected here in the main loop (start from menu, timeout, end, exit)
+		if(faultsStateMachine!=snifferLastFaultsState){
+			SNIFFER_DEBUG2(0x2500, snifferLastFaultsState, faultsStateMachine); //read faults: state changed. v1=old, v2=new (0xFF idle, 0 session, 1 ReadDTC, 2 multiframe, 3 list ready, 4 TIMEOUT) //readFaults debug 05/10/2026
+			snifferLastFaultsState=faultsStateMachine;
+		}
+
 		if(function_4wd_disabler_enabled==1){
 			if(_4wd_disabled>0){
 				uint8_t tempDeltaTime=0;
@@ -729,7 +886,7 @@
 		}
 		//send a parameter request each xx msec if dashboard menu shall be visible
 		//baccableDashboardMenuVisible=1; //force menu always on, just for debug
-		/* ori Gaucho code end
+		/* ori Gaucho code
 		if((currentTime-last_sent_uds_parameter_request_Time>500) && baccableDashboardMenuVisible ){
 			last_sent_uds_parameter_request_Time=currentTime;
  
@@ -777,11 +934,14 @@
 						sendParamsSetupDashboardPageToSlaveBaccable();
 					}
 					if(main_dashboardPageIndex==2){ //readFaults 12/08/2026
-						// Timeout stati attesa 0/1/2: 2 secondi senza risposta dal Body ECU
+						// Timeout stati attesa 0/1/2: 2 secondi senza risposta dalla ECU in lettura (BODY o ECM) //readFaults ECM 10/10/2026
 						if(faultsStateMachine < 3){
-							if(currentTime - faultsTimer > 2000){
-								faultsStateMachine = 4; // transizione a TIMEOUT display
-								faultsTimer = currentTime;
+							// readFaults fix 05/10/2026 - dopo un 7F xx 78 (responsePending) la ECU ha fino a P2*server (5 s) per rispondere
+							//readFaults ABS 10/10/2026 - ABS: C2 is asked about once a second (processUART), and answers 'B' while reading
+							uint32_t faultsTimeout = (faultsEcu==FAULTS_ECU_ABS) ? 5000 : (faultsResponsePending ? 5000 : 2000);
+							if(currentTime - faultsTimer > faultsTimeout){
+								SNIFFER_DEBUG2(0x2507, faultsStateMachine, faultsResponsePending); //read faults: timeout, no reply from the ECU being read (BODY or ECM, see 0x2509). v1=state, v2=1 if waiting after responsePending //readFaults debug 05/10/2026
+								faultsEcuEnded(1); // BODY: TIMEOUT display. ECM: list with the BODY faults //readFaults ECM 10/10/2026
 							}
 						}
 						// Stato 4 TIMEOUT: dopo 1 secondo ritorna al menu principale
@@ -799,9 +959,9 @@
 			}
 		}
 		*/
- 
-/* @netzmark: to create multi parameters screens */
-if(baccableDashboardMenuVisible) {
+
+ /* @netzmark: to create multi parameters screens */
+		if(baccableDashboardMenuVisible) {
     switch(dashboard_menu_indent_level) {
         case 0: // Main Menu
             if (currentTime - last_sent_uds_parameter_request_Time >= 500) {
@@ -864,7 +1024,8 @@ if(baccableDashboardMenuVisible) {
                     idToRequest = 0xFFFF; // Reset target for this turn
  
                     if (idLeft >= UDS_STOP_ID) { // --- GROUP MODE (idLeft rules) ---
-                        for (int g = 0; g < 10; g++) {
+                        //for (int g = 0; g < 10; g++) {
+                    	for (uint8_t g = 0; g < (255 - UDS_STOP_ID + 1); g++) {
                             if (uds_params_groups_array[g].groupId == UDS_STOP_ID) break;
                             if (uds_params_groups_array[g].groupId == idLeft) {
  
@@ -1050,15 +1211,16 @@ if(baccableDashboardMenuVisible) {
 			default:
 				//return 1; //not correctly applied
 		}
- 
+
 		return 1; //not correctly applied
 	}
- 
+
+	//2026.10.30 TEST !!!!!!!!!!!!!! changes entered
 	void sendMainDashboardPageToSlaveBaccable(){
 		uint8_t tmpStrLen=0;
 		uartTxMsg[0]= BhBusIDparamString;//first char shall be a # to talk with slave canable connected to BH can bus
 		char tmpfloatString[5]; //temp array
- 
+
 		// 4WD disabled overlay management // 4wd constraint relax change 24/08/2026
 		// writes go straight into uartTxMsg (the transient send buffer), never into
 		// dashboard_main_menu_array: that array is persistent menu label storage, and many
@@ -1073,14 +1235,16 @@ if(baccableDashboardMenuVisible) {
 				if(currentTime - last_4wd_disabled_overlay_time > 1000) { // 4wd constraint relax change 24/08/2026
 					show_4wd_disabled_overlay = 0; // 1 sec elapsed. hide overlay // 4wd constraint relax change 24/08/2026
 				} // 4wd constraint relax change 24/08/2026
-				memset(&uartTxMsg[1], ' ', DASHBOARD_MESSAGE_MAX_LENGTH); // 4wd constraint relax change 24/08/2026
+				//memset(&uartTxMsg[1], ' ', DASHBOARD_MESSAGE_MAX_LENGTH); // 4wd constraint relax change 24/08/2026	//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+				memset(&uartTxMsg, '\0', UART_BUFFER_SIZE); 															//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+				uartTxMsg[0] = BhBusIDparamString; 																		//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 				uint8_t msg[] = ">>4WD DISABLED<<"; // 4wd constraint relax change 24/08/2026
 				memcpy(&uartTxMsg[1], msg, 16); // 4wd constraint relax change 24/08/2026
 				addToUARTSendQueue(uartTxMsg, UART_BUFFER_SIZE); // 4wd constraint relax change 24/08/2026
 				return; // 4wd constraint relax change 24/08/2026
 			} // 4wd constraint relax change 24/08/2026
 		} // 4wd constraint relax change 24/08/2026
- 
+
 		//update records if required
 		switch(main_dashboardPageIndex){
 			case 2: //READ_FAULTS_ENABLED //readFaults 12/08/2026
@@ -1088,7 +1252,7 @@ if(baccableDashboardMenuVisible) {
 					static const char hx[16]={'0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F'};
 					memset(dashboard_main_menu_array[2], ' ', DASHBOARD_MESSAGE_MAX_LENGTH);
 					switch(faultsStateMachine){
-						case 0: case 1: case 2: // in attesa risposta Body ECU
+						case 0: case 1: case 2: // in attesa risposta BODY o ECM //readFaults ECM 10/10/2026
 							dashboard_main_menu_array[2][0]='W';
 							dashboard_main_menu_array[2][1]='A';
 							dashboard_main_menu_array[2][2]='I';
@@ -1109,25 +1273,48 @@ if(baccableDashboardMenuVisible) {
 								uint8_t b0=faultsDTCbytes[faultsDTCsubmenuIndex][0];
 								uint8_t b1=faultsDTCbytes[faultsDTCsubmenuIndex][1];
 								uint8_t b2=faultsDTCbytes[faultsDTCsubmenuIndex][2];
-								dashboard_main_menu_array[2][0]='B';
-								dashboard_main_menu_array[2][1]='O';
-								dashboard_main_menu_array[2][2]='D';
-								dashboard_main_menu_array[2][3]='Y';
-								dashboard_main_menu_array[2][4]=' ';
-								dashboard_main_menu_array[2][5]=hx[b0>>4];
-								dashboard_main_menu_array[2][6]=hx[b0&0xF];
-								dashboard_main_menu_array[2][7]=hx[b1>>4];
-								dashboard_main_menu_array[2][8]=hx[b1&0xF];
-								dashboard_main_menu_array[2][9]=hx[b2>>4];
-								dashboard_main_menu_array[2][10]=hx[b2&0xF];
-								// Contatore N/M in posizione 12-16
+								// readFaults fix 05/10/2026 - DTC in formato SAE J2012, come negli strumenti di diagnosi:
+								// "BODY B10AA-4A 1/2". I 2 bit alti del primo byte danno la lettera (P/C/B/U), i 2 successivi
+								// la prima cifra, poi 3 cifre esadecimali; il terzo byte e' il tipo di guasto (FTB) dopo il
+								// trattino. Prima si mostravano i 3 byte grezzi ("BODY 90AA4A").
+								static const char dtcLetter[4]={'P','C','B','U'};
+								// readFaults ECM 10/10/2026 - prefisso della ECU: i primi faultsDTCbodyCount guasti sono del BODY, i
+								// successivi dell'ECM. "ENGINE " non ci sta nei 18 caratteri insieme al contatore: sul display
+								// standard si usa "ECM" (allineato a "BODY", codice dalla colonna 5), sul display grande "ENGINE".
+								#if DASHBOARD_MESSAGE_MAX_LENGTH >= 24
+									static const char ecmPrefix[]="ENGINE ";
+								#else
+									static const char ecmPrefix[]="ECM  ";
+								#endif
+								static const char bodyPrefix[]="BODY ";
+								static const char absPrefix[]="ABS  "; //readFaults ABS 10/10/2026
+								const char* prefix=(faultsDTCsubmenuIndex<faultsDTCbodyCount) ? bodyPrefix : ((faultsDTCsubmenuIndex<faultsDTCecmEnd) ? ecmPrefix : absPrefix);
+								uint8_t c=0; // colonna corrente
+								while(prefix[c]){ dashboard_main_menu_array[2][c]=prefix[c]; c++; }
+								dashboard_main_menu_array[2][c++]=dtcLetter[b0>>6];
+								dashboard_main_menu_array[2][c++]=(char)('0'+((b0>>4)&0x3));
+								dashboard_main_menu_array[2][c++]=hx[b0&0xF];
+								dashboard_main_menu_array[2][c++]=hx[b1>>4];
+								dashboard_main_menu_array[2][c++]=hx[b1&0xF];
+								dashboard_main_menu_array[2][c++]='-';
+								dashboard_main_menu_array[2][c++]=hx[b2>>4];
+								dashboard_main_menu_array[2][c++]=hx[b2&0xF];
+								// Contatore dopo uno spazio (colonna 14 con BODY/ECM; la riga ha 18 caratteri): "n/m" per n da 1 a 9 ("9/40" = 4
+								// caratteri), solo "n" da 10 in poi ("10/40" non ci starebbe). m e' il totale dei guasti validi
+								// nella risposta, anche oltre i FAULTS_DTC_MAX della lista: con 40 guasti si scorre da 1/40 a 20
+								// e si sa che ce ne sono altri. Oltre 99 si mostra 99 (non ci sono altri caratteri).
 								uint8_t n=(uint8_t)(faultsDTCsubmenuIndex+1);
-								uint8_t m=faultsDTCcount;
-								dashboard_main_menu_array[2][12]=(n>=10)?((char)('0'+n/10)):' ';
-								dashboard_main_menu_array[2][13]=(char)('0'+n%10);
-								dashboard_main_menu_array[2][14]='/';
-								dashboard_main_menu_array[2][15]=(m>=10)?((char)('0'+m/10)):' ';
-								dashboard_main_menu_array[2][16]=(char)('0'+m%10);
+								uint8_t m=(faultsDTCtotal>99)?99:(uint8_t)faultsDTCtotal;
+								uint8_t pos=(uint8_t)(c+1); //readFaults ECM 10/10/2026
+								if(n<10){
+									dashboard_main_menu_array[2][pos++]=(char)('0'+n);
+									dashboard_main_menu_array[2][pos++]='/';
+									if(m>=10) dashboard_main_menu_array[2][pos++]=(char)('0'+m/10);
+									dashboard_main_menu_array[2][pos]=(char)('0'+m%10);
+								}else{
+									dashboard_main_menu_array[2][pos++]=(char)('0'+n/10);
+									dashboard_main_menu_array[2][pos]=(char)('0'+n%10);
+								}
 							}
 							break;
 						case 4: // TIMEOUT
@@ -1142,6 +1329,13 @@ if(baccableDashboardMenuVisible) {
 						default:
 							break;
 					}
+				}else if(dashboard_menu_indent_level==0){
+					//readFaults fix 05/10/2026 - while reading, WAIT / DTC / TIMEOUT are written into this very row of the main
+					//menu: back on the main menu (RES, timeout, end of list) the row kept the last DTC shown instead of the
+					//menu entry. Put the label back whenever the main menu is shown.
+					static const uint8_t readFaultsLabel[]={'R','e','a','d',' ','F','a','u','l','t','s'};
+					memset(dashboard_main_menu_array[2], ' ', DASHBOARD_MESSAGE_MAX_LENGTH);
+					memcpy(dashboard_main_menu_array[2], readFaultsLabel, sizeof(readFaultsLabel));
 				}
 				break;
 			case 3:
@@ -1150,7 +1344,7 @@ if(baccableDashboardMenuVisible) {
 						memcpy(dashboard_main_menu_array[main_dashboardPageIndex], "WAIT...     ", 12);
 						commandsMenuEnabled=0; //disable menu movement
 					}else{
-						memcpy(dashboard_main_menu_array[main_dashboardPageIndex], "CLEAR FAULTS", 12);
+						memcpy(dashboard_main_menu_array[main_dashboardPageIndex], "Clear Faults", 12); //same look as the other entries (was "CLEAR FAULTS") 25/10/2026
 						commandsMenuEnabled=1; //enable menu movement
 					}
 				}
@@ -1181,9 +1375,9 @@ if(baccableDashboardMenuVisible) {
 					addToUARTSendQueue(stopTheCarMsg, 13);//print message "stop the car"
 					return;
 				}
- 
+
 				if(printEnableDyno>0){
-					printEnableDyno--;
+				printEnableDyno--;
 					uint8_t enableDynoMsg[12]={BhBusIDparamString,'E','N','A','B','L','E',' ','D','Y','N','O'};
 					addToUARTSendQueue(enableDynoMsg, 12);//print message "Enable Dyno"
 					return;
@@ -1213,7 +1407,7 @@ if(baccableDashboardMenuVisible) {
 					if(launch_assist_enabled==1){
 						if(torque>50){ //assist active and torque greather than minimum threshold. the minimum thr allows to view the menu "...assist" before the following string is printed
 							//prepare variables
- 
+
 							//show torque
 							dashboard_main_menu_array[main_dashboardPageIndex][0]='L';
 							dashboard_main_menu_array[main_dashboardPageIndex][1]='a';
@@ -1222,7 +1416,7 @@ if(baccableDashboardMenuVisible) {
 							dashboard_main_menu_array[main_dashboardPageIndex][4]='c';
 							dashboard_main_menu_array[main_dashboardPageIndex][5]='h';
 							dashboard_main_menu_array[main_dashboardPageIndex][6]=' ';
- 
+
 							floatToStr(tmpfloatString,(float)torque,0,4);
 							switch(strlen(tmpfloatString)){
 								case 1:
@@ -1241,11 +1435,11 @@ if(baccableDashboardMenuVisible) {
 									dashboard_main_menu_array[main_dashboardPageIndex][9]=tmpfloatString[2];
 									break;
 							}
- 
+
 							dashboard_main_menu_array[main_dashboardPageIndex][10]='N';
 							dashboard_main_menu_array[main_dashboardPageIndex][11]='m';
 							dashboard_main_menu_array[main_dashboardPageIndex][12]='/';
- 
+
 							floatToStr(tmpfloatString,(float)launch_torque_threshold,0,4);
 							if(strlen(tmpfloatString)==2){
 								dashboard_main_menu_array[main_dashboardPageIndex][13]=' ';
@@ -1256,7 +1450,7 @@ if(baccableDashboardMenuVisible) {
 								dashboard_main_menu_array[main_dashboardPageIndex][14]=tmpfloatString[1];
 								dashboard_main_menu_array[main_dashboardPageIndex][15]=tmpfloatString[2];
 							}
- 
+
 							dashboard_main_menu_array[main_dashboardPageIndex][16]='N';
 							dashboard_main_menu_array[main_dashboardPageIndex][17]='m';
 						}else{
@@ -1320,33 +1514,38 @@ if(baccableDashboardMenuVisible) {
 				//nothing to do
 				break;
 		}
- 
+
 		//add string to record
 		switch(main_dashboardPageIndex){
 			case 0:
+				memset(&uartTxMsg, '\0', UART_BUFFER_SIZE); //TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+				uartTxMsg[0] = BhBusIDparamString;          //TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 				tmpStrLen=strlen(FW_VERSION);
 				if(tmpStrLen>DASHBOARD_MESSAGE_MAX_LENGTH) tmpStrLen=DASHBOARD_MESSAGE_MAX_LENGTH;
 				memcpy(&uartTxMsg[1],FW_VERSION,tmpStrLen);
-				if (tmpStrLen < DASHBOARD_MESSAGE_MAX_LENGTH) { //if required pad with spaces
-					memset(&uartTxMsg[1+tmpStrLen], ' ', UART_BUFFER_SIZE-(1+tmpStrLen)); //set to zero remaining chars
-				}
+//				if (tmpStrLen < DASHBOARD_MESSAGE_MAX_LENGTH) { //if required pad with spaces								//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+//					memset(&uartTxMsg[1+tmpStrLen], ' ', UART_BUFFER_SIZE-(1+tmpStrLen)); //set to zero remaining chars		//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+//				}																											//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 				break;
 			default:
-				memcpy(&uartTxMsg[1], dashboard_main_menu_array[main_dashboardPageIndex],UART_BUFFER_SIZE-1);
+//				memcpy(&uartTxMsg[1], dashboard_main_menu_array[main_dashboardPageIndex],UART_BUFFER_SIZE-1); 	//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+				memset(&uartTxMsg, '\0', UART_BUFFER_SIZE); 													//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+				uartTxMsg[0] = BhBusIDparamString; 																//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+				memcpy(&uartTxMsg[1], dashboard_main_menu_array[main_dashboardPageIndex], 18); 					//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 				break;
 		}
- 
- 
- 
+
 		//send to slave baccable
-		addToUARTSendQueue(uartTxMsg, UART_BUFFER_SIZE);
- 
+		//addToUARTSendQueue(uartTxMsg, UART_BUFFER_SIZE);		//TEST2 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+		addToUARTSendQueue(uartTxMsg, 19); //  					//TEST2 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
 	}
- 
+
+	//2026.10.30 TEST !!!!!!!!!!!!!! changes entered
 	void sendSetupDashboardPageToSlaveBaccable(){
 		//uint8_t tmpStrLen=0;
-		uartTxMsg[0]= BhBusIDparamString;//first char shall be a # to talk with slave canable connected to BH can bus
- 
+		//uartTxMsg[0]= BhBusIDparamString;//first char shall be a # to talk with slave canable connected to BH can bus  //TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
 		char tmpfloatString[5]; //temp array for shift and launch threshods
 		//update records if required
 		switch(setup_dashboardPageIndex){
@@ -1366,8 +1565,6 @@ if(baccableDashboardMenuVisible) {
 					dashboard_setup_menu_array[setup_dashboardPageIndex][14]=tmpfloatString[1];
 					dashboard_setup_menu_array[setup_dashboardPageIndex][15]=tmpfloatString[2];
 				}
- 
- 
 				break;
 			case 3: //{'[',' ',']','L','e','d',' ','C','o','n','t','r','o','l','l','e','r',},
 				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[function_led_strip_controller_enabled];
@@ -1602,8 +1799,10 @@ if(baccableDashboardMenuVisible) {
 			case 26:
 				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[HAS_function_enabled];
 				break;
-			case 27:
-				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[QV_exhaust_flap_function_enabled];
+			case 27: //{'O',' ',' ','E','x','h','a','u','s','t',' ','F','l','a','p',' ',' ',' '} //exhaust valves DR 11/10/2026
+				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[!!QV_exhaust_flap_function_enabled]; // double ! coerces to bool
+				dashboard_setup_menu_array[setup_dashboardPageIndex][16]=(QV_exhaust_flap_function_enabled==2) ? 'D' : ' '; //"DR": opened in Dynamic and Race
+				dashboard_setup_menu_array[setup_dashboardPageIndex][17]=(QV_exhaust_flap_function_enabled==2) ? 'R' : ' ';
 				break;
 			case 28: //{'O',' ',' ','F','r','o','n','t',' ','P','a','r','k',' ','M','u','t','e'}
 				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[parkSensorsMuteFunctionEnabled];
@@ -1614,82 +1813,133 @@ if(baccableDashboardMenuVisible) {
 			case 30: //{'O',' ',' ','E','L','M','3','2','7'} //elm327 function 26/08/2026
 				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[elm327FunctionEnabled];
 				break;
+			case 31: //{'O',' ',' ','D','N','A',' ','M','e','m','o','r','y'} //DNA memory 18/10/2026
+				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[dnaMemoryFunctionEnabled];
+				break;
+			case 32: //{'O',' ',' ','R','e','v','e','r','s','e',' ','M','u','t','e',' ',' ',' '} //@netzmark MUTE_ON_REVERSE menu
+				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[reverseMuteFunctionEnabled];
+				break;
 			default:
 				break;
 		}
- 
-		memcpy(&uartTxMsg[1], &dashboard_setup_menu_array[setup_dashboardPageIndex],UART_BUFFER_SIZE-1);
+		memset(&uartTxMsg, '\0', UART_BUFFER_SIZE);
+		uartTxMsg[0] = BhBusIDparamString;
+		//memcpy(&uartTxMsg[1], &dashboard_setup_menu_array[setup_dashboardPageIndex],UART_BUFFER_SIZE-1);
+		memcpy(&uartTxMsg[1], &dashboard_setup_menu_array[setup_dashboardPageIndex],18); //TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
 		//send to slave baccable
-		addToUARTSendQueue(uartTxMsg, UART_BUFFER_SIZE);
- 
- 
+		//addToUARTSendQueue(uartTxMsg, UART_BUFFER_SIZE);	// TEST2 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+		addToUARTSendQueue(uartTxMsg, 19);					// TEST2 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
 	}
- 
+
+//	void sendParamsSetupDashboardPageToSlaveBaccable(){
+//		uartTxMsg[0]= BhBusIDparamString;//first char shall be a # to talk with slave canable connected to BH can bus
+//		switch(params_setup_dashboardPageIndex){
+//			case 0: //{'S','A','V','E','&','E','X','I','T',},
+//				uartTxMsg[1]='S';
+//				uartTxMsg[2]='A';
+//				uartTxMsg[3]='V';
+//				uartTxMsg[4]='E';
+//				uartTxMsg[5]=' ';
+//				uartTxMsg[6]='&';
+//				uartTxMsg[7]=' ';
+//				uartTxMsg[8]='E';
+//				uartTxMsg[9]='X';
+//				uartTxMsg[10]='I';
+//				uartTxMsg[11]='T';
+//				uartTxMsg[12]=0;
+//				uartTxMsg[13]=0;
+//				uartTxMsg[14]=0;
+//				uartTxMsg[15]=0;
+//				uartTxMsg[16]=0;
+//				uartTxMsg[17]=0;
+//				uartTxMsg[18]=0;
+//
+//				break;
+//			default: //hidden or shown params
+//				uartTxMsg[1]=checkbox_symbols[shownParamsArray[params_setup_dashboardPageIndex-1]];
+//				uartTxMsg[2]=' ';
+//				uartTxMsg[3]=' ';
+//
+//				char tmpName[DASHBOARD_MESSAGE_MAX_LENGTH + 5];
+//
+//				memcpy(
+//				    tmpName,
+//				    uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex - 1].name,
+//				    strlen(uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex - 1].name) + 1
+//				);
+//
+//				uint8_t tmpStrLen=removePatterns(tmpName); //remove special patterns from template
+//				if(tmpStrLen>UART_BUFFER_SIZE-4) tmpStrLen=UART_BUFFER_SIZE-4;
+//				memcpy(&uartTxMsg[4], tmpName,tmpStrLen); //copy entire string, to fill it with 0 at the end.
+//				memset(&uartTxMsg[4+tmpStrLen], 0x20, UART_BUFFER_SIZE-4-tmpStrLen);
+//
+//				//uint8_t tmpStrLenName=strlen((char *)uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex-1].name);
+//				//uint8_t tmpStrLenUnits=strlen((char *)single_uds_params_array[uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex-1].udsParamId[currentParamElementSelection]].replyMeasurementUnit);
+//				//uint8_t tmpCharsToWrite=UART_BUFFER_SIZE-4-tmpStrLenName; //number of chars that we can still use in the string
+//				//if(tmpCharsToWrite>tmpStrLenUnits+1) tmpCharsToWrite= tmpStrLenUnits+1; //if we have more space than what we have to write, set the total number of chars to write
+//				//if(tmpCharsToWrite>0){
+//				//	uartTxMsg[4+tmpStrLenName]=' '; //add a space
+//				//	tmpCharsToWrite--;
+//				//}
+//				//if(tmpCharsToWrite>0) memcpy(&uartTxMsg[4+tmpStrLenName+1], &single_uds_params_array[uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex-1].udsParamId[currentParamElementSelection]].replyMeasurementUnit,tmpCharsToWrite);
+//
+//				break;
+//		}
+//
+//		//send to slave baccable
+//		addToUARTSendQueue(uartTxMsg, UART_BUFFER_SIZE);
+//
+//	}
+
+	//2026.10.30 test entered
 	void sendParamsSetupDashboardPageToSlaveBaccable(){
-		uartTxMsg[0]= BhBusIDparamString;//first char shall be a # to talk with slave canable connected to BH can bus
-		switch(params_setup_dashboardPageIndex){
-			case 0: //{'S','A','V','E','&','E','X','I','T',},
-				uartTxMsg[1]='S';
-				uartTxMsg[2]='A';
-				uartTxMsg[3]='V';
-				uartTxMsg[4]='E';
-				uartTxMsg[5]=' ';
-				uartTxMsg[6]='&';
-				uartTxMsg[7]=' ';
-				uartTxMsg[8]='E';
-				uartTxMsg[9]='X';
-				uartTxMsg[10]='I';
-				uartTxMsg[11]='T';
-				uartTxMsg[12]=0;
-				uartTxMsg[13]=0;
-				uartTxMsg[14]=0;
-				uartTxMsg[15]=0;
-				uartTxMsg[16]=0;
-				uartTxMsg[17]=0;
-				uartTxMsg[18]=0;
- 
-				break;
-			default: //hidden or shown params
-				uartTxMsg[1]=checkbox_symbols[shownParamsArray[params_setup_dashboardPageIndex-1]];
-				uartTxMsg[2]=' ';
-				uartTxMsg[3]=' ';
- 
-				char tmpName[DASHBOARD_MESSAGE_MAX_LENGTH + 5];
- 
-				memcpy(
-				    tmpName,
-				    uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex - 1].name,
-				    strlen(uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex - 1].name) + 1
-				);
- 
-				uint8_t tmpStrLen=removePatterns(tmpName); //remove special patterns from template
-				if(tmpStrLen>UART_BUFFER_SIZE-4) tmpStrLen=UART_BUFFER_SIZE-4;
-				memcpy(&uartTxMsg[4], tmpName,tmpStrLen); //copy entire string, to fill it with 0 at the end.
-				memset(&uartTxMsg[4+tmpStrLen], 0x20, UART_BUFFER_SIZE-4-tmpStrLen);
- 
-				//uint8_t tmpStrLenName=strlen((char *)uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex-1].name);
-				//uint8_t tmpStrLenUnits=strlen((char *)single_uds_params_array[uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex-1].udsParamId[currentParamElementSelection]].replyMeasurementUnit);
-				//uint8_t tmpCharsToWrite=UART_BUFFER_SIZE-4-tmpStrLenName; //number of chars that we can still use in the string
-				//if(tmpCharsToWrite>tmpStrLenUnits+1) tmpCharsToWrite= tmpStrLenUnits+1; //if we have more space than what we have to write, set the total number of chars to write
-				//if(tmpCharsToWrite>0){
-				//	uartTxMsg[4+tmpStrLenName]=' '; //add a space
-				//	tmpCharsToWrite--;
-				//}
-				//if(tmpCharsToWrite>0) memcpy(&uartTxMsg[4+tmpStrLenName+1], &single_uds_params_array[uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex-1].udsParamId[currentParamElementSelection]].replyMeasurementUnit,tmpCharsToWrite);
- 
-				break;
-		}
- 
+    // wiping the buffer with NULLs eliminates the need for manual clearing in cases and removes display artifacts
+    memset(&uartTxMsg, '\0', UART_BUFFER_SIZE);
+
+    // first char shall be a # to talk with slave canable connected to BH can bus
+    uartTxMsg[0] = BhBusIDparamString;
+
+    switch(params_setup_dashboardPageIndex){
+        case 0: // {'S','A','V','E','&','E','X','I','T'}
+            memcpy(&uartTxMsg[1], "SAVE & EXIT", 11);
+            break;
+
+        default: // hidden or shown params,  checkboxes [X] lub [ ] and separating spaces
+            uartTxMsg[1] = checkbox_symbols[shownParamsArray[params_setup_dashboardPageIndex-1]];
+            uartTxMsg[2] = ' ';
+            uartTxMsg[3] = ' ';
+
+            char tmpName[DASHBOARD_MESSAGE_MAX_LENGTH + 5];
+
+            memcpy(
+                tmpName,
+                uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex - 1].name,
+                strlen(uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex - 1].name) + 1
+            );
+
+			uint8_t tmpStrLen=removePatterns(tmpName); //remove special patterns from template
+
+			if(tmpStrLen > (UART_BUFFER_SIZE - 4)) {
+				tmpStrLen = (UART_BUFFER_SIZE - 4);
+			}
+
+			memcpy(&uartTxMsg[4], tmpName, tmpStrLen);
+			//memset(&uartTxMsg[4+tmpStrLen], 0x20, UART_BUFFER_SIZE-4-tmpStrLen); //filling with spaces not needed now,
+																				   //we have buffer wiped at the function begining.
+			break;
+	}
+
 		//send to slave baccable
 		addToUARTSendQueue(uartTxMsg, UART_BUFFER_SIZE);
- 
- 
-	}
- 
-/* Gaucho ori code
+
+}
+
+	/* Gaucho ori code
 	void sendDashboardPageToSlaveBaccable(){
 		uartTxMsg[0]= BhBusIDparamString;//first char shall be a # to talk with slave canable connected to BH can bus
- 
+
 		// 4WD disabled overlay management // 4wd constraint relax change 24/08/2026
 		if(function_4wd_disabler_enabled && _4wd_disabled > 0) { // 4wd constraint relax change 24/08/2026
 			if(currentTime - last_4wd_disabled_overlay_time >= 5000) { // 4wd constraint relax change 24/08/2026
@@ -1707,14 +1957,14 @@ if(baccableDashboardMenuVisible) {
 				return; // 4wd constraint relax change 24/08/2026
 			} // 4wd constraint relax change 24/08/2026
 		} // 4wd constraint relax change 24/08/2026
- 
+
 		char stringToPrint[25];
 		buildLineWithFormat( uds_params_array[function_is_diesel_enabled][dashboardPageIndex].name ,  dashboardParamCouple, uds_params_array[function_is_diesel_enabled][dashboardPageIndex].udsParamId, stringToPrint); //build string to print
- 
+
 		uint8_t tmpStrLen=strlen(stringToPrint);
 		if(tmpStrLen>DASHBOARD_MESSAGE_MAX_LENGTH) tmpStrLen=DASHBOARD_MESSAGE_MAX_LENGTH; //truncate it. no space left
 		memcpy(&uartTxMsg[1], &stringToPrint,tmpStrLen); //prepare name of parameter
- 
+
 		if (tmpStrLen < DASHBOARD_MESSAGE_MAX_LENGTH) { //if required pad with zeros
 			memset(&uartTxMsg[1+tmpStrLen], ' ', UART_BUFFER_SIZE-(1+tmpStrLen)); //set to zero remaining chars
 		}
@@ -1723,11 +1973,94 @@ if(baccableDashboardMenuVisible) {
  
 	*/
  
+//	/* @netzmark: to create multi parameters screens */
+//	void sendDashboardPageToSlaveBaccable() {
+//	    // Set header so the Slave (BH) recognizes this as a dashboard string command
+//	    uartTxMsg[0] = BhBusIDparamString;
+//
+//	    // 4WD disabled overlay management // 4wd constraint relax change 24/08/2026
+//	    if(function_4wd_disabler_enabled && _4wd_disabled > 0) { // 4wd constraint relax change 24/08/2026
+//	        if(currentTime - last_4wd_disabled_overlay_time >= 5000) { // 4wd constraint relax change 24/08/2026
+//	            last_4wd_disabled_overlay_time = currentTime; // 4wd constraint relax change 24/08/2026
+//	            show_4wd_disabled_overlay = 1; // 4wd constraint relax change 24/08/2026
+//	        } // 4wd constraint relax change 24/08/2026
+//	        if(show_4wd_disabled_overlay) { // 4wd constraint relax change 24/08/2026
+//	            if(currentTime - last_4wd_disabled_overlay_time > 1000) { // 4wd constraint relax change 24/08/2026
+//	                show_4wd_disabled_overlay = 0; // 1 sec elapsed. hide overlay // 4wd constraint relax change 24/08/2026
+//	            } // 4wd constraint relax change 24/08/2026
+//
+//	            // Safety adaptation: Wipe with '\0' instead of ' ' to match netzmark engine safety standard
+//	            memset(&uartTxMsg[1], '\0', DASHBOARD_MESSAGE_MAX_LENGTH); // 4wd constraint relax change 24/08/2026
+//	            uint8_t msg[] = ">>4WD DISABLED<<"; // 4wd constraint relax change 24/08/2026
+//	            memcpy(&uartTxMsg[1], msg, 16); // 4wd constraint relax change 24/08/2026
+//
+//	            // Calculate dynamic packet size for overlay to ensure clean termination
+//	            uint8_t toSendOverlay = 16 + 2;
+//	            if (toSendOverlay > (DASHBOARD_MESSAGE_MAX_LENGTH + 1)) {
+//	                toSendOverlay = DASHBOARD_MESSAGE_MAX_LENGTH + 1;
+//	            }
+//
+//	            addToUARTSendQueue(uartTxMsg, toSendOverlay); // 4wd constraint relax change 24/08/2026
+//	            return; // 4wd constraint relax change 24/08/2026
+//	        } // 4wd constraint relax change 24/08/2026
+//	    } // 4wd constraint relax change 24/08/2026
+//
+//	    // Initialize workspace buffer with zeros to prevent garbage during string construction
+//	    char stringToPrint[64] = {0};
+//
+//	    // Get pointers for the current dashboard page based on engine type and page index
+//	    const char* tpl = uds_params_array[function_is_diesel_enabled][dashboardPageIndex].name;
+//	    const uint8_t* ids = uds_params_array[function_is_diesel_enabled][dashboardPageIndex].udsParamId;
+//
+// 		//@netzmark - to confirm
+//	    // Fill stringToPrint with formatted data (converts UDS IDs to human-readable values)
+//	    //buildLineWithFormat(tpl, dashboardParamCouple, ids, stringToPrint);
+//	    buildLineWithFormat(tpl, ids, stringToPrint);
+//
+//
+//	    // Calculate text length and enforce the physical screen limit (e.g., 30 chars)
+//	    uint8_t tmpStrLen = strlen(stringToPrint);
+//	    if(tmpStrLen > DASHBOARD_MESSAGE_MAX_LENGTH) {
+//	        tmpStrLen = DASHBOARD_MESSAGE_MAX_LENGTH;
+//	    }
+//
+//	    // IMPORTANT: Wipe the UART buffer with NULLs before copying.
+//	    // This ensures that even if the Slave's memory is "dirty", it receives clean data.
+//	    memset(&uartTxMsg[1], '\0', DASHBOARD_MESSAGE_MAX_LENGTH);
+//
+//	    // Copy the truncated string into the UART transmit buffer
+//	    memcpy(&uartTxMsg[1], stringToPrint, tmpStrLen);
+//
+//	    // Calculate total packet size: Header(1) + Text(tmpStrLen) + NULL Terminator(1)
+//	    // Sending +2 ensures at least one NULL byte follows the text, killing "ü-umlaut" at 28 characters bug.
+//
+//	    // @netzmark - to test the menu refresh speed
+////	    uint8_t toSend = tmpStrLen + 2;
+//
+////	    // Final safety check to stay within the physical bounds of the uartTxMsg array
+////	    if (toSend > (DASHBOARD_MESSAGE_MAX_LENGTH + 1)) {
+////	        toSend = DASHBOARD_MESSAGE_MAX_LENGTH + 1;
+////	    }
+////
+////	    // Push the clean, null-terminated frame to the UART transmission queue
+////	    addToUARTSendQueue(uartTxMsg, toSend);
+//	    /*
+//	     * @netzmark: Ensure atomic transmission of the exact configuration width.
+//	     * Dynamic packet size 'toSend' introduces UART sync-latency on the Slave side.
+//	     * Total fixed frame length equals: 1 byte Header + Configuration Max Length.
+//	     */
+//	    // added instead of dynamic "to send"
+//	    addToUARTSendQueue(uartTxMsg, (DASHBOARD_MESSAGE_MAX_LENGTH + 1));
+//	}
+//
+//	/* @netzmark - END */
+
+	//2026.10.30 test entered
 	/* @netzmark: to create multi parameters screens */
 	void sendDashboardPageToSlaveBaccable() {
 	    // Set header so the Slave (BH) recognizes this as a dashboard string command
 	    uartTxMsg[0] = BhBusIDparamString;
- 
+
 	    // 4WD disabled overlay management // 4wd constraint relax change 24/08/2026
 	    if(function_4wd_disabler_enabled && _4wd_disabled > 0) { // 4wd constraint relax change 24/08/2026
 	        if(currentTime - last_4wd_disabled_overlay_time >= 5000) { // 4wd constraint relax change 24/08/2026
@@ -1738,75 +2071,95 @@ if(baccableDashboardMenuVisible) {
 	            if(currentTime - last_4wd_disabled_overlay_time > 1000) { // 4wd constraint relax change 24/08/2026
 	                show_4wd_disabled_overlay = 0; // 1 sec elapsed. hide overlay // 4wd constraint relax change 24/08/2026
 	            } // 4wd constraint relax change 24/08/2026
- 
+
 	            // Safety adaptation: Wipe with '\0' instead of ' ' to match netzmark engine safety standard
-	            memset(&uartTxMsg[1], '\0', DASHBOARD_MESSAGE_MAX_LENGTH); // 4wd constraint relax change 24/08/2026
+	            memset(&uartTxMsg, '\0', UART_BUFFER_SIZE); //TU ZMIANA.:
+	            uartTxMsg[0] = BhBusIDparamString; //TU ZMIANA.:
 	            uint8_t msg[] = ">>4WD DISABLED<<"; // 4wd constraint relax change 24/08/2026
 	            memcpy(&uartTxMsg[1], msg, 16); // 4wd constraint relax change 24/08/2026
- 
+
 	            // Calculate dynamic packet size for overlay to ensure clean termination
-	            uint8_t toSendOverlay = 16 + 2;
-	            if (toSendOverlay > (DASHBOARD_MESSAGE_MAX_LENGTH + 1)) {
-	                toSendOverlay = DASHBOARD_MESSAGE_MAX_LENGTH + 1;
-	            }
- 
-	            addToUARTSendQueue(uartTxMsg, toSendOverlay); // 4wd constraint relax change 24/08/2026
+	            //addToUARTSendQueue(uartTxMsg, toSendOverlay); // 4wd constraint relax change 24/08/2026 //TEST2 !!!!!!!!!!!!!!!!!!!
+	            addToUARTSendQueue(uartTxMsg, (DASHBOARD_MESSAGE_MAX_LENGTH + 1)); 	  					  //TEST2 !!!!!!!!!!!!!!!!!!!
 	            return; // 4wd constraint relax change 24/08/2026
-	        } // 4wd constraint relax change 24/08/2026
-	    } // 4wd constraint relax change 24/08/2026
- 
+			} // 4wd constraint relax change 24/08/2026
+		} // 4wd constraint relax change 24/08/2026
+
+
 	    // Initialize workspace buffer with zeros to prevent garbage during string construction
 	    char stringToPrint[64] = {0};
- 
+
 	    // Get pointers for the current dashboard page based on engine type and page index
 	    const char* tpl = uds_params_array[function_is_diesel_enabled][dashboardPageIndex].name;
 	    const uint8_t* ids = uds_params_array[function_is_diesel_enabled][dashboardPageIndex].udsParamId;
- 
- 		//@netzmark - to confirm
-	    // Fill stringToPrint with formatted data (converts UDS IDs to human-readable values)
+
+	    //@netzmark - to confirm
 	    //buildLineWithFormat(tpl, dashboardParamCouple, ids, stringToPrint);
 	    buildLineWithFormat(tpl, ids, stringToPrint);
 
- 
 	    // Calculate text length and enforce the physical screen limit (e.g., 30 chars)
 	    uint8_t tmpStrLen = strlen(stringToPrint);
 	    if(tmpStrLen > DASHBOARD_MESSAGE_MAX_LENGTH) {
 	        tmpStrLen = DASHBOARD_MESSAGE_MAX_LENGTH;
 	    }
- 
-	    // IMPORTANT: Wipe the UART buffer with NULLs before copying.
-	    // This ensures that even if the Slave's memory is "dirty", it receives clean data.
-	    memset(&uartTxMsg[1], '\0', DASHBOARD_MESSAGE_MAX_LENGTH);
- 
-	    // Copy the truncated string into the UART transmit buffer
-	    memcpy(&uartTxMsg[1], stringToPrint, tmpStrLen);
- 
-	    // Calculate total packet size: Header(1) + Text(tmpStrLen) + NULL Terminator(1)
-	    // Sending +2 ensures at least one NULL byte follows the text, killing "ü-umlaut" at 28 characters bug.
 
-	    // @netzmark - to test the menu refresh speed
-//	    uint8_t toSend = tmpStrLen + 2;
- 
-//	    // Final safety check to stay within the physical bounds of the uartTxMsg array
-//	    if (toSend > (DASHBOARD_MESSAGE_MAX_LENGTH + 1)) {
-//	        toSend = DASHBOARD_MESSAGE_MAX_LENGTH + 1;
-//	    }
-//
-//	    // Push the clean, null-terminated frame to the UART transmission queue
-//	    addToUARTSendQueue(uartTxMsg, toSend);
-	    /*
-	     * @netzmark: Ensure atomic transmission of the exact configuration width.
-	     * Dynamic packet size 'toSend' introduces UART sync-latency on the Slave side.
-	     * Total fixed frame length equals: 1 byte Header + Configuration Max Length.
-	     */
-	    // added instead of dynamic "to send"
+	#if defined(LARGE_DISPLAY)
+	    if (function_ipc_my23_is_installed) {
+	    	// MY23+ MODE: Replace the custom pipe character '|' with a Carriage Return '\r'
+	    	for (uint8_t i = 0; i < tmpStrLen; i++) {
+	    		if (stringToPrint[i] == '|') {
+	    			stringToPrint[i] = '\r';
+	    		}
+	    	}
+
+	    	memset(&uartTxMsg, '\0', UART_BUFFER_SIZE);
+	    	uartTxMsg[0] = BhBusIDparamString;
+	    	memcpy(&uartTxMsg[1], stringToPrint, tmpStrLen);
+
+	    	// FOR MY23: we send full 31 characters
+	    	// to cover both lines of the display
+	    	addToUARTSendQueue(uartTxMsg, (DASHBOARD_MESSAGE_MAX_LENGTH + 1));
+	    }
+	    else {
+	    	// STANDARD LARGE MODE (MY20-MY23): Replace the custom pipe character '|' with a regular space ' '
+	    	for (uint8_t i = 0; i < tmpStrLen; i++) {
+	    		if (stringToPrint[i] == '|') {
+	    			stringToPrint[i] = ' ';
+	    		}
+	    	}
+
+	    	memset(&uartTxMsg, '\0', UART_BUFFER_SIZE);
+	    	uartTxMsg[0] = BhBusIDparamString;
+	    	memcpy(&uartTxMsg[1], stringToPrint, tmpStrLen);
+
+	    	// FOR REGULAR LARGE: we send only the text + header + \0
+	    	//addToUARTSendQueue(uartTxMsg, (tmpStrLen + 2));
+	    	addToUARTSendQueue(uartTxMsg, (DASHBOARD_MESSAGE_MAX_LENGTH + 1));
+	    }
+	#else
+	    // <MY20 MODE (OLD SMALL DISPLAYS): Replace the custom pipe character '|' with a regular space ' '
+	    for (uint8_t i = 0; i < tmpStrLen; i++) {
+	    	if (stringToPrint[i] == '|') {
+	    		stringToPrint[i] = ' ';
+	    	}
+	    }
+
+	    memset(&uartTxMsg, '\0', UART_BUFFER_SIZE);
+	    uartTxMsg[0] = BhBusIDparamString;
+	    memcpy(&uartTxMsg[1], stringToPrint, tmpStrLen);
+
+	    // FOR SMALL DISPLAY: we send only the text + header + \0
+	    //addToUARTSendQueue(uartTxMsg, (tmpStrLen + 2));
 	    addToUARTSendQueue(uartTxMsg, (DASHBOARD_MESSAGE_MAX_LENGTH + 1));
+	#endif
 	}
- 
+
 	/* @netzmark - END */
+
+
  
 	float getNativeParam(uint8_t paramId){
- 
+
 		switch(paramId){ //do preliminary additional stuff for special parameters (not uds)
 			case 0: //print oil pressure
 				return (float) oilPressure * single_uds_params_array[paramId].replyScale;
@@ -1827,7 +2180,7 @@ if(baccableDashboardMenuVisible) {
 				return ((float)oilTemperature * single_uds_params_array[paramId].replyScale) + single_uds_params_array[paramId].replyScaleOffset;
 				break;
 			case 6: //current gear
-				return (float)(currentGear>>4);
+				return (float)currentGear;
 				break;
 			case 7: //current speed (km/h)
 				return currentSpeed_km_h;
@@ -1861,18 +2214,24 @@ if(baccableDashboardMenuVisible) {
 			case 17://Pedal current Map
 				return currentSchizzaforteMap;
 				break;
-			case 18://get byte0 of 41A
+			case 18://brake pedal press percentage, from 0x107 //brake in show params 10/10/2026
+				return brakeTravelStatus;
+				break;
+			case 19://get byte0 of 41A
 				return (float)last_41A_raw_data[2];		// RAW Byte 2 - @netzmark: IBS behaviour testing reasons
 				break;
-			case 19: //get byte1 of 41A
+			case 20: //get byte1 of 41A
 				return (float)last_41A_raw_data[3];		// RAW Byte 3 - @netzmark: IBS behaviour testing reasons
+			    break;
+			case 21: //@netzmark added to read SoC from BCM and later try to overwrite it into the IBS cheating procedure
+			    return (float)batteryStateOfChargeBCM;
 			    break;
 			default:
 				break;
 		}
 		return 0;
 		}
- 
+
 	//buildLineWithFormat composes string to print, starting from template string and float parameters
 	// syntax: $n.yf or $enum
 	// n = 0..6 (integer part), y = 0..3 (decimal)
@@ -1999,9 +2358,7 @@ if(baccableDashboardMenuVisible) {
 	}
 	*/
  
-			/* @netzmark: void buildLineWithFormat updated to create multi parameters screens */
-		//@netzmark - to confirm	
-	//void buildLineWithFormat(const char* template, float *values, const uint8_t *paramIds, char *result) {
+		/* @netzmark: void buildLineWithFormat updated to create multi parameters screens */
 	void buildLineWithFormat(const char* template, const uint8_t *paramIds, char *result) {
 	    uint8_t i = 0, which = 0;
 	    uint8_t idLeft = paramIds[0];
@@ -2188,20 +2545,11 @@ if(baccableDashboardMenuVisible) {
 		return (float)(((float)vol*100.0f)/180.0f);
 	}
  
-	// this function scales value received from can bus. It is assumed that gear selection will change the color effect of the leds strip
-	uint8_t scaleColorSet(uint8_t col){
-		//id 2ef, primo byte, 70=r, 00=n, f0=marcia inserita ma frizione premuta (indefinito), 10=prima, 20=seconda..
-		col= col>>4;
-		//onboardLed_red_blink(col);
-		// 7=backward, f=gear set but frizione premuta (undefined), 1=first gear , 2=second gear, ... , 6= sixt gear
-		return col;
-	}
- 
 	uint8_t saveOnflash(){ //store params permanently on flash
 		//last page to store on flash is 0x0801 F800 (we can store 2 bytes each time)
 		// and we shall erase entire page before write. one page size is FLASH_PAGE_SIZE (2048 bytes in st32F072)
 		HAL_FLASH_Unlock(); //unlock flash
- 
+
 		//erase flash
 		FLASH_EraseInitTypeDef eraseInitStruct;
 		uint32_t pageError=0;
@@ -2213,10 +2561,11 @@ if(baccableDashboardMenuVisible) {
 			onboardLed_red_blink(8);
 			return 254; //error
 		}
- 
+
 		//it seems that stm32F072 supports only writing 2byte words
 		//write parameter
-		uint8_t paramsNumber=32; //elm327 function 26/08/2026 - was 31
+		//uint8_t paramsNumber=33; //elm327 function 26/08/2026 - was 31 //DNA memory 18/10/2026 - was 32
+		uint8_t paramsNumber=34;  //@netzmark MUTE_ON_REVERSE menu
 		uint16_t params[40] = {
 		  immobilizerEnabled,
 		  function_smart_disable_start_stop_enabled,
@@ -2250,6 +2599,8 @@ if(baccableDashboardMenuVisible) {
 		  parkSensorsMuteFunctionEnabled,  //slot 30: FRONT_PARK_MUTE
 		  snifferFunctionEnabled,  //slot 31: SNIFFER //sniffer function 24/08/2026
 		  elm327FunctionEnabled,  //slot 32: ELM327 //elm327 function 26/08/2026
+		  dnaMemoryFunctionEnabled,  //slot 33: DNA_MEMORY //DNA memory 18/10/2026
+		  reverseMuteFunctionEnabled //slot 34: //@netzmark MUTE_ON_REVERSE menu
 		};
  
 		for (uint8_t i = 0; i < paramsNumber; i++) {
@@ -2682,8 +3033,8 @@ if(baccableDashboardMenuVisible) {
 					#endif
 				}
 				break;
-			case 28: //QV_EXHAUST_FLAP_FUNCTION_ENABLED
-				if(tmpParam>1){
+			case 28: //QV_EXHAUST_FLAP_FUNCTION_ENABLED (0=disabled, 1=enabled, 2=enabled + drive style) //exhaust valves DR 11/10/2026
+				if(tmpParam>2){
 					#if defined(QV_EXHAUST_FLAP_FUNCTION_ENABLED)
 						return 1;
 					#else
@@ -2702,17 +3053,41 @@ if(baccableDashboardMenuVisible) {
 				break;
 			case 30: //FRONT_PARK_MUTE (1=enabled 0=disabled)
 				if(tmpParam>1){
-					return 0; // flash non inizializzata: default disabilitato
+					#if defined(FRONT_PARK_MUTE) //user_config 28/08/2026
+						return 1;
+					#else
+						return 0; // flash non inizializzata: default disabilitato
+					#endif
 				}
 				break;
 			case 31: //SNIFFER (1=enabled 0=disabled) //sniffer function 24/08/2026
 				if(tmpParam>1){
-					return 0; // flash non inizializzata: default disabilitato
+					#if defined(SNIFFER) //user_config 28/08/2026
+						return 1;
+					#else
+						return 0; // flash non inizializzata: default disabilitato
+					#endif
 				}
 				break;
 			case 32: //ELM327 (1=enabled 0=disabled) //elm327 function 26/08/2026
 				if(tmpParam>1){
-					return 0; // flash non inizializzata: default disabilitato
+					#if defined(ELM327) //user_config 28/08/2026
+						return 1;
+					#else
+						return 0; // flash non inizializzata: default disabilitato
+					#endif
+				}
+				break;
+			case 33: //DNA_MEMORY (1=enabled 0=disabled) //DNA memory 18/10/2026
+				if(tmpParam>1) return 0; // flash non inizializzata: default disabilitato
+				break;
+			case 34: //@netzmark MUTE_ON_REVERSE menu
+				if(tmpParam>1){
+					#if defined(REVERSE_MUTE)
+						return 1;
+					#else
+						return 0;
+					#endif
 				}
 				break;
 			default:
@@ -2721,9 +3096,9 @@ if(baccableDashboardMenuVisible) {
 		}
 		return tmpParam;
 	}
- 
+
 	uint8_t getParamIndexFromReqId(uint32_t searchedReqId){
- 
+
 		for (uint8_t i=0;i<total_pages_in_params_setup_dashboard_menu;i++){
 			if(single_uds_params_array[uds_params_array[function_is_diesel_enabled][i].udsParamId[0]].reqId==searchedReqId) return i;
 		}
@@ -2733,51 +3108,170 @@ if(baccableDashboardMenuVisible) {
 		}
 		return 0; //means not found, or param0 (it could be an exception)
 	}
- 
- 
- 
- 
+
+
+
+
 	uint8_t getNextVisibleParam(uint8_t curIndex) {
- 
+
 	    uint8_t index = curIndex;
 	    while (index < total_pages_in_params_setup_dashboard_menu && !shownParamsArray[index]) index++;
- 
+
 	    if (index >= total_pages_in_params_setup_dashboard_menu) index = 0; //if all hidden, restart from the beginning
 	    while (index < curIndex && !shownParamsArray[index]) index++;
- 
+
 	    return index;
 	}
- 
+
 	uint8_t getPreviousVisibleParam(uint8_t curIndex) {
- 
+
 	    uint8_t index = curIndex;
 	    while (index >= 0 && !shownParamsArray[index]) index--;
- 
+
 	    if (index >= total_pages_in_params_setup_dashboard_menu) index = total_pages_in_params_setup_dashboard_menu-1; //if all hidden, restart from the end
 	    while (index > curIndex && !shownParamsArray[index]) index--;
- 
+
 	    return index;
 	}
- 
+
 	// Event-driven max hold update for native CAN parameters.
 	// Called directly at the extraction point of each native CAN variable,
 	// so peaks are captured at CAN bus rate (e.g. every 10ms) rather than at the 500ms display cycle.
 	// Only updates dashboardParamMaxHold; display (dashboardParamCouple) is still refreshed at 500ms.
 	// Fast-returns if max hold is inactive or the params view is not shown.
 	void nativeMaxHoldUpdate(uint8_t paramId){
-	    if(!maxHold_enabled || dashboard_menu_indent_level!=1 || main_dashboardPageIndex!=1 || !baccableDashboardMenuVisible) return;
-	    for(uint8_t sel=0; sel<2; sel++){
-	        if(uds_params_array[function_is_diesel_enabled][dashboardPageIndex].udsParamId[sel]==paramId){
-	            if(!isnan(dashboardParamCouple[sel])){ //only after the 500ms cycle has set the initial value
-	                float value=getNativeParam(paramId);
-	                if(value > dashboardParamCouple[sel]){
-	                    dashboardParamCouple[sel]=value;
-	                }
-	            }
-	            break;
-	        }
-	    }
+		if(!maxHold_enabled || dashboard_menu_indent_level!=1 || main_dashboardPageIndex!=1 || !baccableDashboardMenuVisible) return;
+		for(uint8_t sel=0; sel<2; sel++){
+			if(uds_params_array[function_is_diesel_enabled][dashboardPageIndex].udsParamId[sel]==paramId){
+				if(!isnan(dashboardParamCouple[sel])){ //only after the 500ms cycle has set the initial value
+					float value=getNativeParam(paramId);
+					if(value > dashboardParamMaxHold[sel]){
+						dashboardParamMaxHold[sel]=value;
+					}
+				}
+				break;
+			}
+		}
 	}
  
- 
+	//readFaults ECM 10/10/2026 - Read Faults reads the BODY (0x18DA40F1 -> 0x18DAF140) and then, if the list is not full,
+	//the ECM (0x18DA10F1 -> 0x18DAF110) in the same way: its faults are appended to the list, shown as ECM (ENGINE on the
+	//large display). The UDS sequence is the same for both (see processingExtendedMessage.c).
+
+	//starts the sequence towards one ECU: extended session request (10 03), the reply moves on to ReadDTC.
+	//The DTC list (faultsDTCcount, faultsDTCtotal) is not touched: the ECM faults are added after the BODY ones.
+	void faultsStartEcuSession(uint8_t ecu){
+		faultsEcu              = ecu;
+		faultsTxHeader.ExtId   = (ecu==FAULTS_ECU_ECM) ? 0x18DA10F1 : 0x18DA40F1;
+		faultsRxReceived       = 0;
+		faultsRxExpected       = 0;
+		faultsRecordFill       = 0;
+		faultsRxNextSN         = 1;
+		faultsResponsePending  = 0;
+		faultsTimer            = currentTime;
+		faultsStateMachine     = 0;
+		faultsTxHeader.DLC     = 3;
+		faultsTxData[0]        = 0x02; // PCI: SF 2 byte
+		faultsTxData[1]        = 0x10; // SID: DiagnosticSessionControl
+		faultsTxData[2]        = 0x03; // sub: extendedDiagnosticSession
+		can_tx(&faultsTxHeader, faultsTxData);
+	}
+
+	//readFaults ABS 10/10/2026 - the ABS is on the C2 bus: C2 reads it and C1 collects the faults over uart (uart.h, FAULTS
+	//ABS PROTOCOL). Here only the start request is queued; the periodic message to C2 (processUART) then asks the faults
+	//from faultsAbsNextIndex, and faultsAbsProcess decodes the answers. State 0 = waiting for C2, as for BODY and ECM.
+	static void faultsStartAbs(void){
+		faultsEcu              = FAULTS_ECU_ABS;
+		faultsAbsNextIndex     = 0;
+		faultsAbsInboxTail     = faultsAbsInboxHead; // answers of a previous reading are dropped
+		faultsResponsePending  = 0;
+		faultsTimer            = currentTime;
+		faultsStateMachine     = 0;
+		uint8_t tmpArr[2]={C2BusID,C2cmdAbsFaultsStart};
+		addToUARTSendQueue(tmpArr, 2);
+	}
+
+	//the ECU being read has finished: failed=0 whole response decoded, failed=1 negative response or timeout.
+	//BODY ok and list not full: the ECM is read too. BODY failed: TIMEOUT, as before. ECM ok or failed and list not full:
+	//the ABS is read too (by C2). At the end the list is shown, with the faults of the ECUs that answered.
+	void faultsEcuEnded(uint8_t failed){
+		SNIFFER_DEBUG2(0x2509, ((uint32_t)faultsEcu<<8)|failed, ((uint32_t)faultsDTCtotal<<16)|faultsDTCcount); //read faults: one ECU finished. v1=byte1 ECU (0 BODY, 1 ECM, 2 ABS), byte0 1 if failed (refused/timeout), v2=high 16 bit valid DTC in total, low 16 bit DTC in the list //readFaults ECM 10/10/2026
+		faultsResponsePending = 0;
+		if(faultsEcu==FAULTS_ECU_BODY){
+			if(failed){
+				faultsStateMachine = 4; // TIMEOUT display
+				faultsTimer        = currentTime;
+				return;
+			}
+			faultsDTCbodyCount=faultsDTCcount;
+			faultsDTCecmEnd=faultsDTCcount; //readFaults ABS 10/10/2026
+			if(faultsDTCcount<FAULTS_DTC_MAX){
+				faultsStartEcuSession(FAULTS_ECU_ECM); // the list has room: read the ECM too (display stays on WAIT)
+				return;
+			}
+		}else if(faultsEcu==FAULTS_ECU_ECM){ //readFaults ABS 10/10/2026
+			faultsDTCecmEnd=faultsDTCcount;
+			if(faultsDTCcount<FAULTS_DTC_MAX){
+				faultsStartAbs(); // the list has still room: the ABS too (display stays on WAIT)
+				return;
+			}
+		}
+		faultsDTCsubmenuIndex = 0;
+		faultsStateMachine    = 3; // DTC list ready
+	}
+
+	//readFaults ABS 10/10/2026 - two hex chars ('0'-'9', 'A'-'F') to a byte, -1 if they are not hex digits
+	static int16_t faultsHexByte(const uint8_t *p){
+		int16_t v=0;
+		for(uint8_t i=0; i<2; i++){
+			uint8_t c=p[i];
+			v=(int16_t)(v<<4);
+			if(c>='0' && c<='9') v=(int16_t)(v+(c-'0'));
+			else if(c>='A' && c<='F') v=(int16_t)(v+(c-'A'+10));
+			else return -1;
+		}
+		return v;
+	}
+
+	//readFaults ABS 10/10/2026 - decodes the C1cmdAbsFaultsReply messages copied by the uart interrupt (main loop only).
+	//'B' C2 is still reading, 'E' the ABS did not answer (or is busy with dyno/front brake): the list keeps BODY and ECM.
+	//'R' the faults from index [6]: appended if it is the index asked, otherwise (late or repeated message) ignored.
+	void faultsAbsProcess(void){
+		while(faultsAbsInboxTail!=faultsAbsInboxHead){
+			uint8_t m[UART_BUFFER_SIZE];
+			for(uint8_t i=0; i<UART_BUFFER_SIZE; i++) m[i]=faultsAbsInbox[faultsAbsInboxTail][i];
+			faultsAbsInboxTail=(uint8_t)((faultsAbsInboxTail+1)%FAULTS_ABS_INBOX_LEN);
+
+			if(faultsEcu!=FAULTS_ECU_ABS || faultsStateMachine!=0) continue; //not collecting the ABS (any more): dropped
+			SNIFFER_DEBUG2(0x250A, ((uint32_t)m[2])|((uint32_t)m[5]<<8)|((uint32_t)m[6]<<16), ((uint32_t)faultsAbsNextIndex<<8)|faultsDTCcount); //read faults: ABS answer from C2. v1=byte0 status ('B' reading, 'E' failed, 'R' ready), byte1 kept ('A'+n), byte2 first index ('A'+i), v2=byte1 index asked, byte0 DTC in the list
+
+			if(m[2]=='B'){ faultsTimer=currentTime; continue; } //C2 is reading: the timeout restarts
+			if(m[2]=='E'){ faultsEcuEnded(1); continue; }
+			if(m[2]!='R') continue;
+
+			int16_t total=faultsHexByte(&m[3]);
+			uint8_t kept=(uint8_t)(m[5]-'A');
+			uint8_t first=(uint8_t)(m[6]-'A');
+			if(total<0 || kept>ABS_FAULTS_DTC_MAX || first!=faultsAbsNextIndex) continue;
+			faultsTimer=currentTime;
+			if(faultsAbsNextIndex==0) faultsDTCtotal=(uint16_t)(faultsDTCtotal+total); //the ABS total, counted once in "n/m"
+
+			for(uint8_t j=0; j<2; j++){
+				uint8_t i=(uint8_t)(first+j);
+				if(i>=kept || faultsDTCcount>=FAULTS_DTC_MAX) break;
+				int16_t b0=faultsHexByte(&m[7+6*j]);
+				int16_t b1=faultsHexByte(&m[9+6*j]);
+				int16_t b2=faultsHexByte(&m[11+6*j]);
+				if(b0<0 || b1<0 || b2<0) break; //corrupted: asked again from this index
+				faultsDTCbytes[faultsDTCcount][0]=(uint8_t)b0;
+				faultsDTCbytes[faultsDTCcount][1]=(uint8_t)b1;
+				faultsDTCbytes[faultsDTCcount][2]=(uint8_t)b2;
+				faultsDTCcount++;
+				faultsAbsNextIndex=(uint8_t)(i+1);
+			}
+			if(faultsAbsNextIndex>=kept || faultsDTCcount>=FAULTS_DTC_MAX) faultsEcuEnded(0); //all the ABS faults, or list full
+		}
+	}
+
+
 #endif

@@ -37,10 +37,143 @@
 
 	}
 
+	//DNA memory 18/10/2026 - BEGIN
+	//C1 asks a drive style (BHcmdDnaMemoryRestore) at the first engine start after the car slept. The DNA selector
+	//(DSCM) sends 0x256 every ~250 ms: byte 0 = 0x40 up (A->N->D->R), 0x20 down, 0x00 not pressed. The presses are made
+	//by sending the frame just received from the selector again, with byte 0 changed, right after it:
+	// - short press (every step but D->R): one changed frame, then the next 0x256 is let through ("not pressed");
+	// - long press (D->R, always the last step): every 0x256 is changed for DNA_RESTORE_LONG_PRESS_MS, then nothing
+	//   (the following frames of the selector carry the release).
+	//The whole sequence, from the current style to the wanted one, is worked out first and sent without checking the
+	//style meanwhile. DNA_RESTORE_CHECK_DELAY_MS after its end the style is checked: if it is not the wanted one the
+	//sequence is worked out again and sent once more, then nothing. Abort at once if the user moves the selector or the
+	//engine stops. Afterwards nothing is sent until the next request: the user is free to change the drive style.
+	static uint8_t dnaRestorePosition(uint8_t mode){ //0x46C code -> position on the selector, 0xFF unknown
+		switch(mode){
+			case 0x04: return 0; //A
+			case 0x00: return 1; //N
+			case 0x02: return 2; //D
+			case 0x0C: return 3; //R
+			default:   return 0xFF;
+		}
+	}
+
+	//works out the presses from the current style to dnaRestoreTarget. 0 = nothing to do (or style unknown)
+	static uint8_t dnaRestorePlan(void){
+		uint8_t cur=dnaRestorePosition(currentDNAmode);
+		if(cur==0xFF || cur==dnaRestoreTarget) return 0;
+		dnaRestoreLong=0;
+		if(dnaRestoreTarget>cur){
+			dnaRestoreDir=0x40; //up
+			if(dnaRestoreTarget==3){ //R: the last step D->R is the long press
+				dnaRestoreShortLeft=(uint8_t)(2-cur);
+				dnaRestoreLong=1;
+			}else{
+				dnaRestoreShortLeft=(uint8_t)(dnaRestoreTarget-cur);
+			}
+		}else{
+			dnaRestoreDir=0x20; //down
+			dnaRestoreShortLeft=(uint8_t)(cur-dnaRestoreTarget);
+		}
+		dnaRestoreSkipNext=0;
+		dnaRestoreLongStart=0;
+		SNIFFER_DEBUG2(0x2700, ((uint32_t)dnaRestorePass<<16)|((uint32_t)cur<<8)|dnaRestoreTarget, ((uint32_t)dnaRestoreDir<<16)|((uint32_t)dnaRestoreShortLeft<<8)|dnaRestoreLong); //DNA memory: sequence worked out. v1=byte2 pass, byte1 current position, byte0 wanted (0 A, 1 N, 2 D, 3 R), v2=byte2 direction (0x40 up, 0x20 down), byte1 short presses, byte0 1 if long press D->R
+		return 1;
+	}
+
+	static void dnaRestoreStop(uint8_t reason){
+		SNIFFER_DEBUG2(0x2703, reason, ((uint32_t)dnaRestoreState<<8)|dnaRestorePass); //DNA memory: stopped. v1=reason (1 not started: no fresh 0x46C/0x256 or engine off, 2 nothing to do, 3 user moved the selector, 4 engine stopped, 5 done: wanted style reached, 6 done: second sequence sent), v2=byte1 state, byte0 pass
+		dnaRestoreState=0;
+	}
+
+	//called on every 0x256 received (main loop): sends the presses right after the frame of the selector
+	void dnaRestoreOn256(void){
+		if(dnaRestoreState!=1) return;
+		if(rx_msg_data[0] & 0x60){ dnaRestoreStop(3); return; } //a real press of the user (our own frames are never received)
+		if(currentRpmSpeed<=DNA_RESTORE_ENGINE_RUNNING_RPM){ dnaRestoreStop(4); return; }
+		uint8_t press=0;
+		if(dnaRestoreSkipNext){
+			dnaRestoreSkipNext=0; //the selector's "not pressed" goes through
+		}else if(dnaRestoreShortLeft>0){
+			dnaRestoreShortLeft--;
+			press=dnaRestoreDir;
+			dnaRestoreSkipNext=1;
+		}else if(dnaRestoreLong){
+			if(dnaRestoreLongStart==0) dnaRestoreLongStart=currentTime;
+			if(currentTime-dnaRestoreLongStart<DNA_RESTORE_LONG_PRESS_MS) press=0x40;
+			else dnaRestoreLong=0; //long press over: the next frames of the selector carry the release
+		}
+		if(press){
+			uint8_t d[8];
+			memcpy(d, rx_msg_data, 8);
+			d[0]=(uint8_t)((d[0] & ~0x60) | press);
+			can_tx((CAN_TxHeaderTypeDef *)&rx_msg_header, d); //the frame of the selector again, pressed
+			//can_process(); //sent as soon as possible after the original
+			SNIFFER_DEBUG2(0x2701, press, ((uint32_t)dnaRestoreShortLeft<<8)|dnaRestoreLong); //DNA memory: press sent. v1=byte 0 sent (0x40 up, 0x20 down), v2=byte1 short presses left, byte0 1 if long press pending/running
+		}
+		if(dnaRestoreShortLeft==0 && !dnaRestoreLong && !dnaRestoreSkipNext){ //sequence complete (after a short press: when its release went through)
+			dnaRestoreState=2;
+			dnaRestoreEndTime=currentTime;
+		}
+	}
+
+	//Called from BHperiodicCheck() on every main loop iteration. It does not send any frame by itself: it starts a
+	//sequence (state 1), aborts it if the engine stops, and checks the result once a sequence is over (state 2).
+	//The presses themselves are sent by dnaRestoreOn256(), right after each 0x256 received from the selector.
+	//dnaRestoreState: 0=idle, nothing is sent | 1=sequence running (dnaRestoreOn256 sends the presses) |
+	//                 2=sequence over, waiting DNA_RESTORE_CHECK_DELAY_MS before checking the drive style
+	static void dnaRestoreProcess(void){
+		//--- 1) a new request arrived from C1 (stored by the uart interrupt as a letter: 'A','N','D' or 'R')
+		if(dnaRestoreRequest){ //new request from C1
+			char letter=(char)dnaRestoreRequest;
+			dnaRestoreRequest=0; //consumed: one request starts at most one restore (first sequence + one repetition)
+			dnaRestoreTarget=(letter=='A')?0:(letter=='N')?1:(letter=='D')?2:3; //position on the selector, A=0 ... R=3
+			dnaRestorePass=1; //first sequence
+			dnaRestoreState=0; //a new request replaces any restore still in progress
+			//start only if everything needed is really there:
+			// - engine running (the drive style is set only with the engine on, as decided by C1);
+			// - 0x46C received recently: the current drive style is known, so the sequence can be worked out;
+			// - 0x256 received recently: the DNA selector is on this bus and keeps sending its frames, which are the
+			//   trigger for every press (on cars with a different selector, as Ambrotek's, it never arrives).
+			//The times are 0 until the first message of that kind has been received since power on.
+			if(currentRpmSpeed<=DNA_RESTORE_ENGINE_RUNNING_RPM || dnaRestoreLast46CTime==0 || dnaRestoreLast256Time==0 ||
+			   currentTime-dnaRestoreLast46CTime>DNA_RESTORE_INPUT_MAX_AGE_MS || currentTime-dnaRestoreLast256Time>DNA_RESTORE_INPUT_MAX_AGE_MS){
+				dnaRestoreStop(1); //selector not on this bus, style unknown or engine off: nothing is sent
+			}else if(dnaRestorePlan()){ //works out direction, number of short presses and the final long press (D->R)
+				dnaRestoreState=1; //from now on dnaRestoreOn256() sends the presses
+			}else{
+				dnaRestoreStop(2); //already in the wanted drive style (or current style unknown): nothing to do
+			}
+		}
+
+		//--- 2) the engine stopped while restoring: abort at once, no further frame is sent
+		if(dnaRestoreState!=0 && currentRpmSpeed<=DNA_RESTORE_ENGINE_RUNNING_RPM){
+			dnaRestoreStop(4);
+			return;
+		}
+
+		//--- 3) a sequence is over: after DNA_RESTORE_CHECK_DELAY_MS (time for the BCM to update 0x46C) check the style
+		if(dnaRestoreState==2 && currentTime-dnaRestoreEndTime>=DNA_RESTORE_CHECK_DELAY_MS){
+			if(dnaRestorePosition(currentDNAmode)==dnaRestoreTarget){
+				dnaRestoreStop(5); //wanted drive style reached: done
+			}else if(dnaRestorePass==1){
+				//first sequence did not reach it: work out the presses again, from the drive style the car is in now
+				dnaRestorePass=2;
+				if(dnaRestorePlan()) dnaRestoreState=1; //sent once more; after it the check only logs the result (5 or 6), nothing more is sent
+				else dnaRestoreStop(2);
+			}else{
+				dnaRestoreStop(6); //second sequence over too: give up, nothing more is sent until the next request
+			}
+		}
+	}
+	//DNA memory 18/10/2026 - END
+
 	void BHperiodicCheck(){
+		dnaRestoreProcess(); //DNA memory 18/10/2026
 		if(requestToSendOneFrame>0){ //if requested by a message received from master baccable
 			//send one msg to write something on the dashboard each 50msec (one frame each 300msec)
-			if (currentTime-lastSentTelematic_display_info_msg_Time>50){
+			//if (currentTime-lastSentTelematic_display_info_msg_Time>50){
+			if (currentTime-lastSentTelematic_display_info_msg_Time>15){ // @netzmark - faster dashboard rendering (was 50ms)
 				lastSentTelematic_display_info_msg_Time=currentTime;
 				//prepare msg to send:
 				//frame number is on byte 0 from bit 2 to 0 and byte1 from bit7 to 6
@@ -209,256 +342,97 @@
 				}
 			}
 		}
+
 		//--- @netzmark park mirror returning delay added - end//
 
 
-		// --- REVERSE AUDIO MUTE SYSTEM ---
-//		#define reverseAutoMuteEnabled 1
-//		if(reverseAutoMuteEnabled){
-//
-//			// 1. STATE: REVERSE GEAR (0x0E) - Activate mute or log manual bypass
-//			if(currentGear == 0x0E) {
-//				exitReverseAudioTime = 0; // Reset timer while in Reverse
-//
-//				if(audioSystemReverseMuted == 0) {
-//					if(audioSystemMuted == 0) {
-//						// Music is playing -> copy from pure radio buffer and inject Mute button
-//						memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
-//						centerConsoleTxMsgData[2] = 0xE0; // Press Mute
-//						can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
-//
-//						audioSystemReverseMuted = 1; // Locked by our automation (Safe rygiel)
-//					} else {
-//						audioSystemReverseMuted = 2; // User already muted the radio, bypass automation permanently
-//					}
-//				}
-//			}
-//			// 2. STATE: PARKING (0x0D) OR NEUTRAL (0x00) - Immediate restoration (Only for state 1)
-//			else if(currentGear == 0x0D || currentGear == 0x00) {
-//				exitReverseAudioTime = 0;
-//
-//				if(audioSystemReverseMuted == 1) { // Process ONLY if muted by us
-//					if(audioSystemMuted == 1) { // Double check if radio is still muted
-//						memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
-//						centerConsoleTxMsgData[2] = 0xE0; // Press Mute again to toggle PLAY
-//						can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
-//					}
-//				}
-//				audioSystemReverseMuted = 0; // Safe reset to idle for both state 1 and 2
-//			}
-//			// 3. STATE: DRIVE (D) OR ANY OTHER GEAR - Safe delay only for automation
-//			else {
-//				// [NEW SAFE FIX]: If user manually unmuted on R, clear the state instantly on D entry (no delay needed)
-//				if(audioSystemReverseMuted == 1 && audioSystemMuted == 0) {
-//					audioSystemReverseMuted = 0;
-//					exitReverseAudioTime = 0;
-//				}
-//
-//				// If bypass state 2 is active, clear it instantly when moving forward (no delay needed)
-//				if(audioSystemReverseMuted == 2) {
-//					audioSystemReverseMuted = 0;
-//					exitReverseAudioTime = 0;
-//				}
-//
-//				// If muted by us (state 1) and timer is not armed yet, start countdown
-//				if(audioSystemReverseMuted == 1 && exitReverseAudioTime == 0) {
-//					exitReverseAudioTime = currentTime;
-//				}
-//
-//				// Trigger return only after 3 seconds of constant driving forward
-//				if(exitReverseAudioTime != 0 && (currentTime - exitReverseAudioTime > 3000)) {
-//					if(audioSystemReverseMuted == 1) {
-//						if(audioSystemMuted == 1) { // Restore only if still muted
-//							memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
-//							centerConsoleTxMsgData[2] = 0xE0; // Toggle back to PLAY
-//							can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
-//						}
-//					}
-//					audioSystemReverseMuted = 0; // Reset state machine to idle
-//					exitReverseAudioTime = 0; // Reset timer after execution
-//				}
-//			}
-//		}
+		//@netzmark MUTE_ON_REVERSE code - start
+		// =========================================================================
 
+	// SYSTEM BOOT GUARD (local timer to ensure the system is stable after START engine, different behaviors noticed)
+//	    if (currentRpmSpeed < 400) {
+//	    	engineRunningStableTimeBH = 0;
+//	    	}
+//	        else if (engineRunningStableTimeBH == 0) {
+//	        	engineRunningStableTimeBH = currentTime;
+//		        }
+//	    uint8_t baccableReadyAfterBoot = (engineRunningStableTimeBH != 0) && (currentTime - engineRunningStableTimeBH > 3000);
 
-//		#define reverseAutoMuteEnabled 1
-//		if(reverseAutoMuteEnabled){
-//
-//			// REVERSE GEAR (0x0E) - Activate mute or log manual bypass
-//			if(currentGear == 0x0E) {
-//				// ==========================================
-//				// PHASE 1: REVERSE GEAR -> AUTO-MUTE LOOPS
-//				//(the loop is necessary because after ENGINE STARTS mute button us ignored for several seconds
-//				// ==========================================
-//				exitReverseAudioTime = 0; // Reset return timer while actively in Reverse
-//
-//				// Throttle check interval to exactly 500ms to allow ETM boot/processing time
-//				if(currentTime - lastMuteSpamTime > 500) {
-//
-//					// [TRUTH CHECK]: Inject only if radio is playing (0) AND automation is idle (0)
-//					// If the system enters State 2 (Manual Bypass), this block is completely locked down.
-//					if(audioSystemMuted == 0 && audioSystemMutedByUs == 0) {
-//						memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
-//						centerConsoleTxMsgData[2] = 0xE0; // Press Mute button
-//						can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
-//
-//						// Save transmission time ONLY when the frame is actually fired
-//						lastMuteSpamTime = currentTime;
-//					} else {
-//						lastMuteSpamTime = currentTime;
-//					}
-//				}
-//
-//				// [CONFIRMED SUCCESS]: Acknowledge automation success (State 1) ONLY if radio reports muted (1)
-//				// and our module actively initiated the fight by firing a frame (lastMuteSpamTime != 0).
-//				if(audioSystemMuted == 1 && lastMuteSpamTime != 0 && audioSystemMutedByUs == 0) {
-//					audioSystemMutedByUs = 1;
-//				}
-//
-//				// [MANUAL UNMUTE BYPASS]: If automated mute was active (State 1) but user manually unmuted (0)
-//				// via the volume knob while still in R, we shift into State 2 (Bypass) to surrender control.
-//				if(audioSystemMutedByUs == 1 && audioSystemMuted == 0) {
-//					audioSystemMutedByUs = 2; // Hard bypass lock until gear shift occurs
-//				}
-//			}
-//
-//			else {
-//				// ==========================================
-//				// PHASE 2: OTHER GEARS -> DELAYED AUDIO RESTORATION
-//				// ==========================================
-//
-//				// Arm the 3-second restoration timer ONLY if audio was successfully muted by our automation (State 1)
-//				if(audioSystemMutedByUs == 1 && exitReverseAudioTime == 0) {
-//					exitReverseAudioTime = currentTime;
-//				}
-//
-//				// Trigger audio restoration after 3 seconds (3000ms) of constant forward driving or parking/neutral
-//				if(exitReverseAudioTime != 0 && (currentTime - exitReverseAudioTime > 3000)) {
-//
-//					if(audioSystemMutedByUs == 1) {
-//						if(audioSystemMuted == 1) {
-//							memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
-//							centerConsoleTxMsgData[2] = 0xE0; // Press Mute again to toggle PLAY
-//							can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
-//						}
-//					}
-//
-//					// Pure system reset - clear all states and clocks for the next session
-//					audioSystemMutedByUs = 0;
-//					lastMuteSpamTime = 0;
-//					exitReverseAudioTime = 0;
-//				}
-//
-//				// [BYPASS CLEANUP]: If leaving Reverse in manual bypass (State 2),
-//				// silently clear the flags without transmitting any frames to avoid breaking user choice.
-//				if(audioSystemMutedByUs == 2) {
-//					audioSystemMutedByUs = 0;
-//					lastMuteSpamTime = 0;
-//					exitReverseAudioTime = 0;
-//				}
-//			}
-//		}
-//			//@netzmark MUTE_ON_REVERSE code - end
 
 		// --- REVERSE AUDIO MUTE SYSTEM ---
-		#define reverseAutoMuteEnabled 1
-		if (reverseAutoMuteEnabled) {
+		if(reverseMuteEnabled){
 
-		    // =========================================================================
-		    // PHASE 1: REVERSE GEAR (0x0E) -> EVENT-DRIVEN AUTOMATION & FEEDBACK LOOP
-		    // =========================================================================
+		    // 1. REVERSE GEAR HANDLING (BH operates strictly on 0x0E for Reverse)
 		    if (currentGear == 0x0E) {
+			//if (baccableReadyAfterBoot && currentGear == 0x0E) {
 		        exitReverseAudioTime = 0; // Reset return timer while actively in Reverse
 
-		        // 1. INITIALIZATION: Detect initial state or intent upon entering Reverse
-		        if (audioSystemMutedByUs == 0) {
-		            if (audioSystemMuted == 1) {
-		                // User intentionally muted the radio BEFORE shifting to R -> Hard Bypass
-		                audioSystemMutedByUs = 3;
-		            } else {
-		                // Radio is playing -> Transition to ATTEMPT state and fire immediately
-		                audioSystemMutedByUs = 1;
-		                memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
-		                centerConsoleTxMsgData[2] = 0xE0; // Press Mute button
-		                can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
-		                lastMuteSpamTime = currentTime;
+		        // If we are in Reverse and system was muted automatically but unMuted manually (user intentionally turned the volume knob)
+		        // so we register it to don't intervene to his intentions
+		        if (reverseMuteState == 1 && audioSystemStatusCAN == 0 && (currentTime - lastMuteSpamTime > 1000)) {
+		        	reverseMuteState = 3; // Hard bypass lock: surrender control until gear shift occurs
 		            }
-		        }
 
-		        // 2. THROTTLE CHECK & RETRY LOOP: Keep fighting during ETM boot time (State 1 only)
-		        if (audioSystemMutedByUs == 1 && audioSystemMuted == 0) {
-		            if (currentTime - lastMuteSpamTime > 500) {
-		                memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
-		                centerConsoleTxMsgData[2] = 0xE0; // Repress Mute button
-		                can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
-		                lastMuteSpamTime = currentTime;
-		            }
-		        }
+		        // Strict throttle check: execute and transmit AT MOST once every 500ms
+		        // Gives ETM time to process the frame and toggle state, preventing CAN storm
+		        if (currentTime - lastMuteSpamTime > 500) {
 
-		        // 3. CONFIRMED SUCCESS: Lock automation only when radio reports muted (0x30)
-		        if (audioSystemMutedByUs == 1 && audioSystemMuted == 1) {
-		            audioSystemMutedByUs = 2;
-		        }
+		        	// Inject ONLY if radio is actively playing (0) AND manual bypass (3) is inactive
+		        	if (audioSystemStatusCAN == 0 && reverseMuteState != 3) {
+		        		memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
+		        		centerConsoleTxMsgData[2] = 0xE0; // Press Mute button
+		        		can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
 
-		        // 4. MANUAL UNMUTE BYPASS: If automated mute was successful (State 2) but user
-		        // turns the volume knob or presses mute on R, shift to State 3 to surrender control.
-		        if (audioSystemMutedByUs == 2 && audioSystemMuted == 0) {
-		            audioSystemMutedByUs = 3;
+		        		lastMuteSpamTime = currentTime;   	// Lock out re-triggering for next 500ms
+		        		reverseMuteState = 1;          		// Flag automation as active
+		        	}
 		        }
-		    }
-
-		    // =========================================================================
-		    // PHASE 2: OTHER GEARS -> IMMEDIATE (P/N) OR DELAYED (D) AUDIO RESTORATION
-		    // =========================================================================
+			}
+		    // 2. OTHER GEARS -> GLOBAL BYPASS CLEANUP & AUDIO RESTORATION
 		    else {
+		        // GLOBAL BYPASS CLEANUP: If leaving Reverse while in manual bypass (3),
+		        // silently clear the flags immediately for any other gear (P, N, D etc.)
+		        if (reverseMuteState == 3) {
+		            reverseMuteState = 0;
+		            lastMuteSpamTime = 0;
+		            exitReverseAudioTime = 0;
+		        }
+
 		        // SCENARIO A: IMMEDIATE RESTORATION FOR PARKING (0x0D) OR NEUTRAL (0x00)
 		        if (currentGear == 0x0D || currentGear == 0x00) {
 		            exitReverseAudioTime = 0;
-
-		            if (audioSystemMutedByUs == 2) { // Process ONLY if muted by our automation
-		                if (audioSystemMuted == 1) { // Double check if radio is still muted
-		                    memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
-		                    centerConsoleTxMsgData[2] = 0xE0; // Toggle back to PLAY immediately
-		                    can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
-		                }
+		            if (reverseMuteState == 1 && audioSystemStatusCAN == 1) {
+		                memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
+		                centerConsoleTxMsgData[2] = 0xE0; // Toggle back to PLAY immediately
+		                can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
+		                audioSystemStatusCAN = 2;
 		            }
-		            // Pure system reset to Idle
-		            audioSystemMutedByUs = 0;
+		            reverseMuteState = 0;
 		            lastMuteSpamTime = 0;
 		        }
 
 		        // SCENARIO B: DELAYED RESTORATION FOR DRIVE (D) OR ANY OTHER FORWARD GEAR
 		        else {
-		            // Arm the 3-second restoration timer only for successful automation (State 2)
-		            if (audioSystemMutedByUs == 2 && exitReverseAudioTime == 0) {
+		            if (reverseMuteState == 1 && exitReverseAudioTime == 0) {
 		                exitReverseAudioTime = currentTime;
 		            }
 
-		            // Trigger return after 3 seconds of constant driving forward
+		            // Trigger audio restoration after 3 seconds (3000ms) of constant forward driving
 		            if (exitReverseAudioTime != 0 && (currentTime - exitReverseAudioTime > 3000)) {
-		                if (audioSystemMutedByUs == 2) {
-		                    if (audioSystemMuted == 1) { // Restore only if still muted
-		                        memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
-		                        centerConsoleTxMsgData[2] = 0xE0; // Toggle back to PLAY
-		                        can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
-		                    }
+		                if (reverseMuteState == 1 && audioSystemStatusCAN == 1) {
+		                    memcpy(centerConsoleTxMsgData, (uint8_t*)centerConsoleRxMsgData, 6);
+		                    centerConsoleTxMsgData[2] = 0xE0; // Toggle back to PLAY
+		                    can_tx(&centerConsoleTxMsgHeader, centerConsoleTxMsgData);
+		                    audioSystemStatusCAN = 2;
 		                }
-		                // Pure system reset to Idle after execution
-		                audioSystemMutedByUs = 0;
-		                lastMuteSpamTime = 0;
-		                exitReverseAudioTime = 0;
-		            }
-
-		            // SCENARIO C: CLEANUP FOR BYPASS OR UNFINISHED ATTEMPTS ON FORWARD GEAR
-		            // Silently clear states without transmitting to respect manual choices or quick shifts
-		            if (audioSystemMutedByUs == 1 || audioSystemMutedByUs == 3) {
-		                audioSystemMutedByUs = 0;
+		                reverseMuteState = 0;
 		                lastMuteSpamTime = 0;
 		                exitReverseAudioTime = 0;
 		            }
 		        }
 		    }
 		}
+
 		//@netzmark MUTE_ON_REVERSE code - end
 	}
 

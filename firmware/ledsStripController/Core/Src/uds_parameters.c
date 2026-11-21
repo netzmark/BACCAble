@@ -13,13 +13,14 @@
 #if !defined(LARGE_DISPLAY)					//by @netzmark
 
 	float dashboardParamCouple[2];
+	float dashboardParamMaxHold[2]; // stores max value for each displayed param (used by Max Hold feature)
 
 	uint8_t shownParamsArray[240];
 	uint8_t params_setup_dashboardPageIndex=0;
 	uint8_t total_pages_in_params_setup_dashboard_menu=0;
 
-	uint8_t total_pages_in_dashboard_menu_gasoline=48;
-	uint8_t total_pages_in_dashboard_menu_diesel=56;
+	uint8_t total_pages_in_dashboard_menu_gasoline=50;
+	uint8_t total_pages_in_dashboard_menu_diesel=58;
 	uint8_t currentParamElementSelection=0;
 	
 	    // Costruzione della stringa
@@ -74,11 +75,11 @@
 					{.name="BAT: $2.1fV $3.1fA",					.udsParamId={35,	4		}}, //param couple: BAT voltage and current
 					{.name="BAT: $2.1fV $3.0f%",					.udsParamId={35,	3		}}, //NEW param couple: BAT voltage and State Of Charge
 					{.name="ICool: $3.0f/$3.0f""\xB0""C",			.udsParamId={23,	22		}}, //NEW param couple: Intercooler input/output  air temperature
-					{.name="Msfrs C4: $2.0f [Tot:$3.0f]",			.udsParamId={21,	17		}}, // @netzmark: Misfire cyl4 + Total C1-C4 (gasoline)
-					{.name="Msfrs C3: $2.0f [Tot:$3.0f]",			.udsParamId={20,	17		}}, // @netzmark: Misfire cyl3 + Total C1-C4 (gasoline)
-					{.name="Msfrs C2: $2.0f [Tot:$3.0f]",			.udsParamId={19,	17		}}, // @netzmark: Misfire cyl2 + Total C1-C4 (gasoline)
-					{.name="Msfrs C1: $2.0f [Tot:$3.0f]",			.udsParamId={18,	17		}}, // @netzmark: Misfire cyl1 + Total C1-C4 (gasoline)
-					{.name="Msfrs total: $3.0f",					.udsParamId={17,	17		}}, // @netzmark: Total misfire C1-C4 (gasoline)
+					{.name="Msfrs C4: $2.0f [Tot:$3.0f]",			.udsParamId={94,	90		}}, // @netzmark: Misfire cyl4 + Total C1-C4 (gasoline)
+					{.name="Msfrs C3: $2.0f [Tot:$3.0f]",			.udsParamId={93,	90		}}, // @netzmark: Misfire cyl3 + Total C1-C4 (gasoline)
+					{.name="Msfrs C2: $2.0f [Tot:$3.0f]",			.udsParamId={92,	90		}}, // @netzmark: Misfire cyl2 + Total C1-C4 (gasoline)
+					{.name="Msfrs C1: $2.0f [Tot:$3.0f]",			.udsParamId={91,	90		}}, // @netzmark: Misfire cyl1 + Total C1-C4 (gasoline)
+					{.name="Msfrs total: $3.0f",					.udsParamId={90,	90		}}, // @netzmark: Total misfire C1-C4 (gasoline)
 					{.name="PWR: $3.1fHp",							.udsParamId={1,		1		}}, //Power
 					{.name="TORQUE: $3.0fNm",						.udsParamId={2,		2		}}, //Torque
 					{.name="BATT.: $3.0f%",							.udsParamId={34,	34		}}, //Battery State Of Charge
@@ -102,15 +103,17 @@
 					{.name="BOOST: $1.2fbar",						.udsParamId={25,	25		}}, //Boost Pressure calculated from Absolute pressure
 					{.name="BOOST ABS: $1.2fbar",					.udsParamId={24,	24		}}, //Boost Absolute Pressure
 					{.name="SPEED: $3.0fkm/h",						.udsParamId={7,		7		}}, //Speed
-					{.name="0-100Km/h: $2.2fs",						.udsParamId={9,		9		}}, //0-100km/h time statistic
-					{.name="100-200Km/h: $2.2fs",					.udsParamId={10,	10		}}, //100-200km/h time statistic
-					{.name="Best  0-100: $2.2fs",					.udsParamId={11,	11		}}, //0-100km/h Best time statistic
-					{.name="Best100-200: $2.2fs",					.udsParamId={12,	12		}}, //100-200km/h Best time statistic
+					{.name="0-100Km/h:  $2.2fs",					.udsParamId={9,		9		}}, //0-100km/h time statistic
+					{.name="100-200Km/h:$2.2fs",					.udsParamId={10,	10		}}, //100-200km/h time statistic
+					{.name="Best  0-100:$2.2fs",					.udsParamId={11,	11		}}, //0-100km/h Best time statistic
+					{.name="Best100-200:$2.2fs",					.udsParamId={12,	12		}}, //100-200km/h Best time statistic
 					{.name="GPF: $3.0f%",							.udsParamId={55,	55		}}, //NEW: DPF clogging percentage
 					{.name="CUR. GEAR: $enum",						.udsParamId={6,		6		}}, //Current Gear
 					{.name="Seatbelt Alarm:$enum",					.udsParamId={13,	13		}}, //SeatBelt Alarm
 					{.name="Time ON: $6.0fmin",						.udsParamId={37,	37		}}, //Time Since engine on
 					{.name="LAST PROG:$6.0fkm",						.udsParamId={27,	27		}}, //distance since last time odometer was zeroized
+					{.name="Pedal Map: $enum",						.udsParamId={17,	17		}}, //selected Pedal Map
+					{.name="BrakePedal: $3.0f%",					.udsParamId={18,	18		}}, //Brake pedal press percentage (0x107) //brake in show params 10/10/2026
 					{.name="RAM: $5.0fB",							.udsParamId={16,	16		}}, //Free RAM
 //					{.name="OIL: $1.1fbar W:$3.0f""\xB0""C",		.udsParamId={0,		42		}}, //param couple: OIL pressure and Water Temp.
 //					{.name="OVER RPM: $3.1fsec",					.udsParamId={38,	38		}}, //elapsed time in engine overspeed condition
@@ -182,10 +185,12 @@
 						{.name="SPEED: $3.0fkm/h",						.udsParamId={7,		7		}}, //speed
 						{.name="Seatbelt Alarm: $enum",					.udsParamId={13,	13		}}, //Seatbelt Alarm Status
 						{.name="0-100Km/h:  $2.2fs",					.udsParamId={9,		9		}}, //0-100km/h Statistic
-						{.name="100-200Km/h: $2.2fs",					.udsParamId={10,	10		}}, //100-200km/h Statistic
-						{.name="Best  0-100: $2.2fs",					.udsParamId={11,	11		}}, //0-100km/h Best Statistic
-						{.name="Best100-200: $2.2fs",					.udsParamId={12,	12		}}, //0-100km/h Best Statistic
+						{.name="100-200Km/h:$2.2fs",					.udsParamId={10,	10		}}, //100-200km/h Statistic
+						{.name="Best  0-100:$2.2fs",					.udsParamId={11,	11		}}, //0-100km/h Best Statistic
+						{.name="Best100-200:$2.2fs",					.udsParamId={12,	12		}}, //0-100km/h Best Statistic
 						{.name="DRIVE STYLE: $enum",					.udsParamId={15,	15		}}, //Drive Style
+						{.name="Pedal Map: $enum",						.udsParamId={17,	17		}}, //selected Pedal Map
+						{.name="BrakePedal: $3.0f%",					.udsParamId={18,	18		}}, //Brake pedal press percentage (0x107) //brake in show params 10/10/2026
 						{.name="RAM: $5.0fB",							.udsParamId={16,	16		}}, //Free RAM
 
 //								{.name={'F','-','L',' ','T','I','R','E',':',' ',},					.reqId=0x18DAC7F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x032240B1),	.replyId=0x18DAF1C7,	.replyLen=1,	.replyOffset=4, .replyValOffset=-50,	.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={0xB0,'C',}						},
@@ -223,12 +228,12 @@
 		{.reqId=0x1E,		.reqLen=4,	.reqData=SWAP_UINT32(0x032255A0),	.replyId=0x18DAF160,	.replyLen=1,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //13		seat belt alarm
 		{.reqId=0x1F,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=2,	.replyMeasurementUnit={'s', }							}, //14		debug string
 		{.reqId=0x20,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=2,	.replyMeasurementUnit={' ', }							}, //15		Drive Style
-		{.reqId=0x21,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={'B', }							}, //16		Free RAM		{																																																																						}, //16
-		{.reqId=0x18DA10F1, .reqLen=4,	.reqData=SWAP_UINT32(0x03222805),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //17		@netzmark: Total misfire
-		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x03222801),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //18		@netzmark: Cyl 1 misfire
-		{.reqId=0x18DA10F1, .reqLen=4,	.reqData=SWAP_UINT32(0x03222802),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //19		@netzmark: Cyl 2 misfire
-		{.reqId=0x18DA10F1, .reqLen=4,	.reqData=SWAP_UINT32(0x03222803),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //20		@netzmark: Cyl 3 misfire
-		{.reqId=0x18DA10F1, .reqLen=4,	.reqData=SWAP_UINT32(0x03222804),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //21		@netzmark: Cyl 4 misfire																																																																				}, //21
+		{.reqId=0x21,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={'B', }							}, //16		Free RAM
+		{.reqId=0x22,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ', }							}, //17		Selected Pedal Map
+		{.reqId=0x23,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={'%', }							}, //18		Brake Pedal Press (do not use because it resides on C2, and not available on C1. if required reuse this record for something else)
+		{.reqId=0x24,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={'B', }							}, //19		byte2 of 41A
+		{.reqId=0x25,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={'B', }							}, //20		byte3 of 41A
+		{																																																																						}, //21
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x03221935),   .replyId=0x18DAF110,    .replyLen=1,    .replyOffset=0, .replyValOffset=-40,    .replyScale=1,              .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={0xB0,'C'}						}, //22		intercooler air out (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x03223A58),   .replyId=0x18DAF110,    .replyLen=1,    .replyOffset=0, .replyValOffset=-40,    .replyScale=1,              .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={0xB0,'C'}						}, //23		intercooler air in (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x0322195A),   .replyId=0x18DAF110,    .replyLen=2,    .replyOffset=0, .replyValOffset=-1,     .replyScale=0.001,          .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={'B','A','R'}						}, //24		boost absolute pressure (gasoline)
@@ -297,6 +302,11 @@
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x03221942),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=0.0000394789,	.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'L','/','h',}					}, //87		Fuel consume (diesel)
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x0322193F),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=0.02,			.replyScaleOffset=-40,	.replyDecimalDigits=1,	.replyMeasurementUnit={0xB0,'C',}						}, //88		Debimeter temperature (diesel)
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x03223A48),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,		.replyScale=0.03125,		.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'m','m',}						}, //89		@netzmark: Oil level in mm (gasoline)
+		{.reqId=0x18DA10F1, .reqLen=4,	.reqData=SWAP_UINT32(0x03222805),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //90		@netzmark: Total misfire
+		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x03222801),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //91		@netzmark: Cyl 1 misfire
+		{.reqId=0x18DA10F1, .reqLen=4,	.reqData=SWAP_UINT32(0x03222802),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //92		@netzmark: Cyl 2 misfire
+		{.reqId=0x18DA10F1, .reqLen=4,	.reqData=SWAP_UINT32(0x03222803),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //93		@netzmark: Cyl 3 misfire
+		{.reqId=0x18DA10F1, .reqLen=4,	.reqData=SWAP_UINT32(0x03222804),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={' ',}							}, //94		@netzmark: Cyl 4 misfire
 	
 	};
 

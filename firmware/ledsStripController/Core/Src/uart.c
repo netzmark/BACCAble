@@ -1,10 +1,13 @@
 #include "uart.h"
 #include "stm32f0xx_hal.h"
 #include "main.h"
+void uart2ReceiverOn(void);
 //#include "globalVariables.h"
 //extern void Error_Handler(void);
 
-#define QUEUE_SIZE 10  // max queue size
+//#define QUEUE_SIZE 10  // max queue size
+#define QUEUE_SIZE 11 	//@netzmark MUTE_ON_REVERSE menu
+						//increased from 10 to prevent queue overflow during slave boards startup sync
 
 typedef struct {
     uint8_t tx_buffer[QUEUE_SIZE][UART_BUFFER_SIZE];
@@ -245,6 +248,15 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 									usbConnectedToBH=0;
 									usbConnectedToSlave=usbConnectedToC2;
 									break;
+								case C1cmdAbsFaultsReply: //ABS faults from C2: only copied here, decoded in the main loop (faultsAbsProcess) //readFaults ABS 10/10/2026
+									{
+										uint8_t next=(uint8_t)((faultsAbsInboxHead+1)%FAULTS_ABS_INBOX_LEN);
+										if(next!=faultsAbsInboxTail){ //full: dropped, C1 asks the same index again
+											for(uint8_t i=0; i<UART_BUFFER_SIZE; i++) faultsAbsInbox[faultsAbsInboxHead][i]=rxBuffer[i];
+											faultsAbsInboxHead=next;
+										}
+									}
+									break;
 								//sniffer function 24/08/2026 - END
 								default:
 									break;
@@ -295,6 +307,18 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 								case C2cmdFunctParkSensorsMuteEnabled: //park sensors mute enabled
 									parkSensorsMuteFunctionEnabled = 1;
 									break;
+								case C2cmdParkMuteBrakeReleased: //brake released, from C1 //park mute brake from C1 10/10/2026
+									parkMuteBrakePressed = 0;
+									break;
+								case C2cmdParkMuteBrakePressed: //brake pressed, from C1 //park mute brake from C1 10/10/2026
+									parkMuteBrakePressed = 1;
+									break;
+								case C2cmdAbsFaultsStart: //C1 asks to read the ABS faults: started in the main loop (absFaultsProcess) //readFaults ABS 10/10/2026
+									absFaultsStartRequest = 1;
+									break;
+								case C2cmdAbsFaultsGet: //C1 asks the ABS faults from index rxBuffer[2]-'A': answered in the main loop //readFaults ABS 10/10/2026
+									if(rxBuffer[2]>='A' && rxBuffer[2]<('A'+ABS_FAULTS_DTC_MAX)) absFaultsGetIndex = (uint8_t)(rxBuffer[2]-'A');
+									break;
 								default:
 									break;
 							}
@@ -324,6 +348,15 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
 								case BHcmdFunctParkMirrorStoreCurPos: //park mirror enabled and transfer current mirror position
 									function_park_mirror=1;
 									storeCurrentParkMirrorPosition=1;
+									break;
+								case BHcmdDnaMemoryRestore: //set the drive style rxBuffer[2]: started in the main loop (BHperiodicCheck) //DNA memory 18/10/2026
+									if(rxBuffer[2]=='A' || rxBuffer[2]=='N' || rxBuffer[2]=='D' || rxBuffer[2]=='R') dnaRestoreRequest=rxBuffer[2];
+									break;
+								case BHcmdFunctReverseMuteDisabled: //@netzmark MUTE_ON_REVERSE menu - turn OFF reverse mute automation
+									reverseMuteEnabled = 0;
+									break;
+								case BHcmdFunctReverseMuteEnabled: //@netzmark MUTE_ON_REVERSE menu - turn ON reverse mute automation
+									reverseMuteEnabled = 1;
 									break;
 								default:
 							}
@@ -468,6 +501,7 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart){
 	if (huart->Instance == USART2){
         //message sent. what do we do?
     	onboardLed_blue_on(); //successfully sent
+		uart2ReceiverOn(); //off while we were transmitting (see uart2TransmitQueued) //uart tx storm fix 11/10/2026
     }
 
 	#if defined(C1baccable)
@@ -566,7 +600,66 @@ void restartUart(UART_HandleTypeDef *huart){
 #endif
 //elm327 function 26/08/2026 - END
 
+//uart tx storm fix 11/10/2026 - BEGIN
+//The line between the chips is a single wire: while a chip transmits, its own receiver gets every byte it sends. If
+//those bytes are not read in time (e.g. the usb interrupt is busy serving a pen drive read on C2/BH) an overrun
+//error occurs, and the HAL error handler sets huart->State=READY while the transmission is still running. From then on
+//UART_Transmit_IT() sees "not busy", returns without writing and WITHOUT disabling the TXE interrupt: TXE stays
+//pending forever and the uart interrupt fires continuously. Having the same priority as the usb interrupt and a
+//lower IRQ number, it always wins: usb and the main loop are never served again (C2 stuck with both leds on, the
+//phone waiting 35 s for a pen drive read, 11/10/2026). Two fixes: the receiver is switched off while we transmit
+//(no echo, so no overrun, as uart_link_send() already does), and an error during a transmission aborts it cleanly.
+
+//receiver of the inter chip line back on, after one of our transmissions (or its abort)
+void uart2ReceiverOn(void){
+	__HAL_UART_CLEAR_FLAG(&huart2, UART_CLEAR_FEF | UART_CLEAR_NEF | UART_CLEAR_OREF | UART_CLEAR_PEF);
+	__HAL_UART_FLUSH_DRREGISTER(&huart2);
+	SET_BIT(huart2.Instance->CR1, USART_CR1_RE);
+}
+
+//sends the message at the head of the queue, with the receiver off, and removes it from the queue. Interrupts are off
+//around start and removal: an error interrupt that puts the message back in the queue (HAL_UART_ErrorCallback) must
+//find it already removed. Returns 1 if the transmission started.
+static uint8_t uart2TransmitQueued(void){
+	uint8_t started=0;
+	__disable_irq();
+	CLEAR_BIT(huart2.Instance->CR1, USART_CR1_RE); //no echo of our own bytes while we drive the line
+	if (HAL_UART_Transmit_IT(&huart2, tx_queue->tx_buffer[tx_queue->head], UART_BUFFER_SIZE) == HAL_OK){
+		tx_queue->head = (tx_queue->head + 1) % QUEUE_SIZE; // update head index in a circular way
+		tx_queue->count--;
+		started=1;
+	}else{
+		SET_BIT(huart2.Instance->CR1, USART_CR1_RE); //not started: receiver back on at once
+	}
+	__enable_irq();
+	return started;
+}
+//uart tx storm fix 11/10/2026 - END
+
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart){
+	//uart tx storm fix 11/10/2026 - a transmission was running: the HAL has already set State=READY, so the TXE (or TC)
+	//interrupt left enabled would fire forever. Abort it: interrupts off, and on the inter chip line the message goes
+	//back in the queue if not all of its bytes had been loaded (TXE still enabled), to be sent again at the next
+	//chance. If they had all been loaded (only TC enabled) it is considered sent: no duplicate commands.
+	if(huart->Instance->CR1 & (USART_CR1_TXEIE | USART_CR1_TCIE)){
+		uint8_t incomplete = (huart->Instance->CR1 & USART_CR1_TXEIE) ? 1 : 0;
+		__HAL_UART_DISABLE_IT(huart, UART_IT_TXE);
+		__HAL_UART_DISABLE_IT(huart, UART_IT_TC);
+		if(huart->Instance == USART2){
+			if(incomplete && tx_queue->count < QUEUE_SIZE){ //the slot of the aborted message is free until the queue is full
+				tx_queue->head = (tx_queue->head + QUEUE_SIZE - 1) % QUEUE_SIZE;
+				tx_queue->count++;
+			}
+			uart2ReceiverOn();
+		}
+		#if defined(C1baccable)
+			if(huart->Instance == USART1){ //same end as HAL_UART_TxCpltCallback: back to receive
+				CLEAR_BIT(huart1.Instance->CR1, USART_CR1_TE);
+				SET_BIT(huart1.Instance->CR1, USART_CR1_RE);
+			}
+		#endif
+	}
+
 
 	if (( currentTime - lastUartErrorCallback)>1000) onboardLed_red_on();
 	lastUartErrorCallback = currentTime;
@@ -718,8 +811,14 @@ void processUART(void) {
 				lastMsgSentToC2Time=currentTime;
 				//get status from C2
 				//send request thu serial line
-				uint8_t tmpArr1[2]={C2BusID,C2cmdGetStatus};
-				addToUARTSendQueue(tmpArr1, 2); //commented for test
+				uint8_t tmpArr1[3]={C2BusID,C2cmdGetStatus,' '};
+				//readFaults ABS 10/10/2026 - while C1 is collecting the ABS faults, the periodic message to C2 asks them
+				//(it opens the reply window of C2 as C2cmdGetStatus does): no extra message in the queue
+				if(faultsEcu==FAULTS_ECU_ABS && faultsStateMachine==0){
+					tmpArr1[1]=C2cmdAbsFaultsGet;
+					tmpArr1[2]=(uint8_t)('A'+faultsAbsNextIndex);
+				}
+				addToUARTSendQueue(tmpArr1, 3); //commented for test
 				onboardLed_blue_on();
 			}
 			if(currentTime-lastMsgSentToBHTime>TIMING__C1____BH_STATUS_REQUEST_TIMEOUT_MS){ //1260
@@ -742,11 +841,7 @@ void processUART(void) {
 
 			if( __HAL_UART_GET_FLAG(&huart2, UART_FLAG_TC) ){ //&& (huart2.State == HAL_UART_STATE_READY)
 				if(tx_queue->tx_buffer[tx_queue->head][1]==C1cmdLaneSingleTap) onboardLed_red_on(); //just for test
-				if (HAL_UART_Transmit_IT(&huart2, tx_queue->tx_buffer[tx_queue->head], UART_BUFFER_SIZE) == HAL_OK){
-
-					// update head index in a circular way
-					tx_queue->head = (tx_queue->head + 1) % QUEUE_SIZE;
-					tx_queue->count--;
+				if (uart2TransmitQueued()){ //receiver off while transmitting, message removed from the queue //uart tx storm fix 11/10/2026
 					//onboardLed_blue_on();
 				}else{
 					onboardLed_red_on();
@@ -763,9 +858,10 @@ void processUART(void) {
     	if(currentTime-last_sent_serial_msg_time>TIMING__C1____SERIAL_TIMEOUT_REPLY_MS){ //each 250msec send a message (so that we left the time to receiver to reply)
 			last_sent_serial_msg_time=currentTime;
 			if( __HAL_UART_GET_FLAG(&huart2, UART_FLAG_TC) ){ //&& (huart2.State == HAL_UART_STATE_READY)
-				if (HAL_UART_Transmit_IT(&huart2, tx_queue->tx_buffer[tx_queue->head], UART_BUFFER_SIZE) == HAL_OK){
+				uint8_t msgDestination=tx_queue->tx_buffer[tx_queue->head][0]; //read before the message leaves the queue //uart tx storm fix 11/10/2026
+				if (uart2TransmitQueued()){ //receiver off while transmitting, message removed from the queue //uart tx storm fix 11/10/2026
 					//save time
-					switch(tx_queue->tx_buffer[tx_queue->head][0]){
+					switch(msgDestination){
 						case C2BusID:
 						case C2_Bh_BusID: //only C2 is allowed to reply when this msg is received
 						case AllResetFaults: //only C2 is allowed to reply when this msg is received
@@ -779,10 +875,6 @@ void processUART(void) {
 							break;
 						default:
 					}
-
-					// update head index in a circular way
-					tx_queue->head = (tx_queue->head + 1) % QUEUE_SIZE;
-					tx_queue->count--;
 				}else{
 					onboardLed_red_on();
 

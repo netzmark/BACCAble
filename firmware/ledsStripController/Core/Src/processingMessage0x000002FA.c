@@ -17,10 +17,16 @@
 
 	void resetDashboardTimers(void) {
 	    // 1. We reserve quiet on Serial after click
-	    lastDisplayUpdateTime = currentTime - 500;
+	    //lastDisplayUpdateTime = currentTime - 500;
+	    // 1. Reserve quiet on Serial after menu click, but force instant refresh only on live UDS params screen
+	    if (dashboard_menu_indent_level == 1 && main_dashboardPageIndex == 1) {
+	        lastDisplayUpdateTime = currentTime - 500;
+	    } else {
+	        lastDisplayUpdateTime = currentTime;
+	    }
 
 	    // 2. Set default interval to avoid 0 - the same like in C1baccable.c
-	    dynamicInterval = 200;
+	    dynamicInterval = 250;
 
 	    // 3. Set UDS request after 10ms (fluent new page start)
 	    last_sent_uds_parameter_request_Time = currentTime - dynamicInterval;
@@ -123,44 +129,56 @@ void processingMessage0x000002FA(){
 
 		// --- @netzmark OPTIMIZED ADAPTIVE CRUISE CONTROL AUTOSTART SYSTEM ---
 		if(function_acc_autostart){
-		    //if(ACC_engaged){
-			if((ACC_status>1) && (ACC_status!=5)){
+			if(ACC_status == 2 || ACC_status == 3 || ACC_status == 6){
 
-		        // Condition: Vehicle has been completely steady for 2 seconds (carSteadyCounter == 200)
-		        // and the ACC/ESC system is actively holding the vehicle with brakes.
-		        if(carSteadyCounter == 200 && brakeIntervention_ACC_ESC_ASR == 1){
+				// Condition: Vehicle has been completely steady for 2 seconds (carSteadyCounter == 200)
+				// and the ACC/ESC system is actively holding the vehicle with brakes.
+				if(carSteadyCounter == 200 && brakeIntervention_ACC_ESC_ASR){
 
-		            // Intercept the original 0x10 frame coming from the steering wheel pad
-		            if(rx_msg_data[0] == 0x10){
+					if(autostartActiveBurst == 0){
+						if(currentTime - lastSentAutostartMsg > 450){ // real 450ms pause
+							autostartActiveBurst = 1;
+						}
+					}
 
-		                // [THROTTLE FIX]: Instead of blind delays or spamming every single frame,
-		                // we intercept EVERY SECOND frame (~40ms interval). This is dense enough
-		                // for the Bosch radar to react instantly, while keeping the CAN bus stable.
-		                static uint8_t skipEverySecondFrame = 0;
-		                skipEverySecondFrame = !skipEverySecondFrame;
+					// 5 frames repetitions synchronised with original 0x10
+					if(autostartActiveBurst == 1){
+						if(rx_msg_data[0] == 0x10){
 
-		                if(skipEverySecondFrame) {
+							rx_msg_data[0] = 0x90; // Simulate RES button press
+							if(function_acc_autostart == 2){
+								rx_msg_data[0] = 0x08; // Simulate ACC gently up button press
+							}
 
-		                    // Overwrite with the desired button command to trigger autostart
-		                    rx_msg_data[0] = 0x90; // Simulate RES button press
-		                    if(function_acc_autostart == 2){
-		                        rx_msg_data[0] = 0x08; // Simulate ACC gently up button press
-		                    }
+							// Safely increment the rolling counter and calculate the new CRC
+							rx_msg_data[1] = (rx_msg_data[1] & 0xF0) | (((rx_msg_data[1] & 0x0F) + 1) % 16);
+							rx_msg_data[2] = calculateCRC(rx_msg_data, rx_msg_header.DLC);
 
-		                    // Safely increment the rolling counter and calculate the new CRC
-		                    rx_msg_data[1] = (rx_msg_data[1] & 0xF0) | (((rx_msg_data[1] & 0x0F) + 1) % 16);
-		                    rx_msg_data[2] = calculateCRC(rx_msg_data, rx_msg_header.DLC);
+							// Transmit the injection frame instantly using STM32 hardware bxCAN
+							can_tx((CAN_TxHeaderTypeDef *)&rx_msg_header, rx_msg_data);
 
-		                    // Transmit the injection frame instantly using STM32 hardware bxCAN
-		                    can_tx((CAN_TxHeaderTypeDef *)&rx_msg_header, rx_msg_data);
+							// RESTORE: Instantly recover the buffer byte to avoid breaking downstream code logic
+							rx_msg_data[0] = 0x10;
 
-		                    // RESTORE: Instantly recover the buffer byte to avoid breaking downstream code logic
-		                    rx_msg_data[0] = 0x10;
-		                }
-		            }
-		        }
-		    }
+							AutostartMsgCounter++;
+
+							if(AutostartMsgCounter >= 5){
+								AutostartMsgCounter = 0;
+								lastSentAutostartMsg = currentTime;
+								autostartActiveBurst = 0;
+							}
+						}
+					}
+				}
+
+				// Instant reset if vehicle starts moving or brake is released
+				if(carSteadyCounter < 200 || !brakeIntervention_ACC_ESC_ASR){
+					AutostartMsgCounter = 0;
+					autostartActiveBurst = 0;
+				}
+			}
 		}
+
 
 
 		//if(cruiseControlDisabled && ACC_Disabled){ //if we are allowed to press buttons, use them in baccable menu
@@ -524,19 +542,13 @@ void processingMessage0x000002FA(){
 									sendDashboardPageToSlaveBaccable();
 									break;
 								case 2: //read faults //readFaults 12/08/2026
-									// Reset DTC precedenti e avvia sequenza UDS verso Body ECU (0x40)
-									faultsStateMachine     = 0;
+									// Reset DTC precedenti e avvia sequenza UDS verso Body ECU (0x40); poi, se la lista non e' piena, ECM (0x10) //readFaults ECM 10/10/2026
 									faultsDTCcount         = 0;
+									faultsDTCtotal         = 0; // readFaults fix 05/10/2026
+									faultsDTCbodyCount     = 0; //readFaults ECM 10/10/2026
+									faultsDTCecmEnd        = 0; //readFaults ABS 10/10/2026
 									faultsDTCsubmenuIndex  = 0;
-									faultsRxReceived       = 0;
-									faultsRxExpected       = 0;
-									faultsRxNextSN         = 1;
-									faultsTimer            = currentTime;
-									faultsBodyTxHeader.DLC = 3;
-									faultsBodyTxData[0] = 0x02; // PCI: SF 2 byte
-									faultsBodyTxData[1] = 0x10; // SID: DiagnosticSessionControl
-									faultsBodyTxData[2] = 0x03; // sub: extendedDiagnosticSession
-									can_tx(&faultsBodyTxHeader, faultsBodyTxData);
+									faultsStartEcuSession(FAULTS_ECU_BODY); // 10 03 to the BODY, state 0 //readFaults ECM 10/10/2026
 									dashboard_menu_indent_level++;
 									sendMainDashboardPageToSlaveBaccable(); // mostra WAIT
 									break;
@@ -650,19 +662,7 @@ void processingMessage0x000002FA(){
 									addToUARTSendQueue(tmpArr3, 2);
 									break;
 								case 12: //toggle QV Exhaust Valve
-									if(ForceQVexhaustValveOpened==0){ //if valves are closed,
-										ForceQVexhaustValveOpened=1; //start override sequence
-									}else{
-										ForceQVexhaustValveOpened=4; //return control to ecu
-									}
-
-									//equivalent activity for chinese valves
-									if (chineseValveIsOpened==0){ //if valves are closed,
-									ChineseExhaustValveRequest='O'; //open request
-									}else{
-									ChineseExhaustValveRequest='C'; //close request
-									}
-
+									exhaustValvesToggle(); //QV and chinese valves, remembered while the engine is off //exhaust valves memory 11/10/2026
 									break;
 								case 13: //save Log to filesystem
 									//inform Slave baccable C2 and BH
@@ -721,7 +721,9 @@ void processingMessage0x000002FA(){
 												((uint16_t)(uint8_t)pedal_map_power						!= readFromFlash(29))	|| //PEDAL_MAP_POWER
 												((uint16_t)parkSensorsMuteFunctionEnabled				!= readFromFlash(30))	|| //FRONT_PARK_MUTE
 												((uint16_t)snifferFunctionEnabled						!= readFromFlash(31))	|| //SNIFFER //sniffer function 24/08/2026
-												((uint16_t)elm327FunctionEnabled						!= readFromFlash(32))	){ //ELM327 //elm327 function 26/08/2026
+												((uint16_t)elm327FunctionEnabled						!= readFromFlash(32))	|| //ELM327 //elm327 function 26/08/2026
+												((uint16_t)dnaMemoryFunctionEnabled						!= readFromFlash(33))	|| //DNA_MEMORY //DNA memory 18/10/2026
+												((uint16_t)reverseMuteFunctionEnabled					!= readFromFlash(34))	){ //@netzmark MUTE_ON_REVERSE menu
 													//sniffer function 24/08/2026 - BEGIN
 													//the only setting here with a real hardware side effect (usb re-enumeration), so unlike every
 													//other setting above it is deliberately applied here, at save&exit, rather than immediately on
@@ -890,13 +892,16 @@ void processingMessage0x000002FA(){
 											addToUARTSendQueue(tmpArr5, 2);
 
 											break;
-										case 27: //{'O',' ',' ','Q','V',' ','E','x','h','a','u','s','t',' ','F','l','a','p'},
-											QV_exhaust_flap_function_enabled=!QV_exhaust_flap_function_enabled;
+										case 27: //{'O',' ',' ','E','x','h','a','u','s','t',' ','F','l','a','p'}, " DR" at the end with value 2 //exhaust valves DR 11/10/2026
+											QV_exhaust_flap_function_enabled++;
+											if(QV_exhaust_flap_function_enabled>2) QV_exhaust_flap_function_enabled=0; //rotative selection 0=disabled, 1=enabled, 2=enabled + drive style (D/R open, N/A close) //exhaust valves DR 11/10/2026
+											if(!QV_exhaust_flap_function_enabled) exhaustValvesOpenRequested=0; //function off: nothing to reopen when it is enabled again //exhaust valves memory 11/10/2026
 											break;
 										case 28: //{'O',' ',' ','F','r','o','n','t',' ','P','a','r','k',' ','M','u','t','e'}
 											parkSensorsMuteFunctionEnabled=!parkSensorsMuteFunctionEnabled;
 											uint8_t tmpArrPkMute[2]={C2BusID,C2cmdFunctParkSensorsMuteDisabled};
 											if(parkSensorsMuteFunctionEnabled) tmpArrPkMute[1]=C2cmdFunctParkSensorsMuteEnabled;
+											parkMuteBrakeSent=0xFF; //the next 0x107 sends C2 the current brake state //park mute brake from C1 10/10/2026
 											addToUARTSendQueue(tmpArrPkMute, 2);
 											break;
 										case 29: //{'O',' ',' ','S','N','I','F','F','E','R'} //sniffer function 24/08/2026
@@ -911,6 +916,15 @@ void processingMessage0x000002FA(){
 											elm327FunctionEnabled=!elm327FunctionEnabled;
 											if(elm327FunctionEnabled) snifferFunctionEnabled=0;
 											break;
+										case 31: //{'O',' ',' ','D','N','A',' ','M','e','m','o','r','y'} //DNA memory 18/10/2026
+											dnaMemoryFunctionEnabled=!dnaMemoryFunctionEnabled;
+											break;
+										case 32: // {'O',' ',' ','R','e','v','e','r','s','e',' ','M','u','t','e',' ',' ',' '}, //@netzmark MUTE_ON_REVERSE menu
+											reverseMuteFunctionEnabled = !reverseMuteFunctionEnabled;
+											uint8_t tmpArrMute[2] = {BhBusID, BHcmdFunctReverseMuteDisabled};
+											if(reverseMuteFunctionEnabled) tmpArrMute[1] = BHcmdFunctReverseMuteEnabled;
+											addToUARTSendQueue(tmpArrMute, 2);
+											break;
 										default:
 											break;
 									}
@@ -918,6 +932,7 @@ void processingMessage0x000002FA(){
 									sendSetupDashboardPageToSlaveBaccable();
 									break;
 								case 2: //read faults - ritorna al menu principale //readFaults 12/08/2026
+									SNIFFER_DEBUG1(0x2508, faultsStateMachine); //read faults: user left the page, sequence stopped. v1=state at exit //readFaults debug 05/10/2026
 									faultsStateMachine = 0xFF; // interrompe eventuale sequenza UDS in corso
 									dashboard_menu_indent_level = 0;
 									sendMainDashboardPageToSlaveBaccable();
@@ -990,7 +1005,8 @@ void processingMessage0x000002FA(){
 			//if(cruiseControlDisabled && ACC_Disabled ){ //if we are allowed to use the buttons of the cruise control
 			if(cruiseControlDisabled && (ACC_status==0) ){ //if we are allowed to use the buttons of the cruise control
 				if (currentRpmSpeed>400){ //if motor is on
-					if(currentGear==0){ //gear is neutral
+					//gear is neutral, or gear is SNA (0xF) with the car steady since 2 seconds: with MIL on, 0x2EF byte0 is 0xFF and the gear is never 0 //immo with MIL 13/10/2026
+					if((currentGear==0) || ((currentGear==0x0F) && (carSteadyCounter==200))){
 						if((rx_msg_data[0]==0x08) && ((wheelPressedButtonID==0x10) || (wheelPressedButtonID==0x08))){ //user is pressing CC soft speed up button and it was previously released (or pressed by baccable menu up here)
 							lastPressedSpeedUpWheelButtonDuration++;
 							if(lastPressedSpeedUpWheelButtonDuration>422){ 	// @netzmark: originally it was 1267 (around 30s), I do it faster around 10s.
