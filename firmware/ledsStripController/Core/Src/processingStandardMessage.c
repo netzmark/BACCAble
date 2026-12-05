@@ -540,11 +540,11 @@ void processingStandardMessage(){
 					nativeMaxHoldUpdate(3); //battery state of charge  //even if no more used
 					nativeMaxHoldUpdate(4); //battery current //just for test commented, to use another message 0x41E
 				
-					//  @netzmark - to cheat IBS
 					memcpy(last_41A_raw_data, rx_msg_data, 8);
 					new_41A_flag = 1;
 				}
 			#endif
+			//to read SoC from ECM
 			//battery state of charge is on byte 1 from bit 6 to 0 (Percentage)
 			//battery current (A) is on byte 4 and in byte 5 from bit 7 to bit 4
 			break;
@@ -574,9 +574,12 @@ void processingStandardMessage(){
 		        if (rx_msg_header.DLC >= 2) {
 		        	uint16_t raw = ((uint16_t)rx_msg_data[0] << 8) | rx_msg_data[1];
 		            batteryStateOfChargeBCM = (raw >> 5) & 0b01111111;
+
+					memcpy(last_424_raw_data, rx_msg_data, 8);
+					new_424_flag = 1;
 		        }
 		    #endif
-		     //@netzmark added to read SoC from BCM and later try to overwrite it into the IBS cheating procedure
+		     //@netzmark, added to read SoC from BCM
 		    break;
 		case 0x0000046C:
 			#if defined(BHbaccable)
@@ -626,7 +629,6 @@ void processingStandardMessage(){
 					disableStartAndStopMsgData[5]=(disableStartAndStopMsgData[5] & 0b11000111) | (0x01<<3);
 					can_tx(&disableStartAndStopMsgHeader, disableStartAndStopMsgData);
 					onboardLed_blue_on();
-
 				}
 			#endif
 			// Bonnet Status is on byte0 bit 4

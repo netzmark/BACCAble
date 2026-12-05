@@ -57,7 +57,9 @@
 	// #define FRONT_PARK_MUTE					// if uncommented it will enable "park mute" functionality. It can enabled/disabled inside baccable SETUP menu
 	// #define SNIFFER							// if uncommented it will enable "sniffer" functionality. It can enabled/disabled inside baccable SETUP menu
 	// #define ELM327							// if uncommented it will enable "elm327" functionality. It can enabled/disabled inside baccable SETUP menu
-	// #define REVERSE_MUTE						// if uncommented it will enable feture to mute audio while Reverse
+	// #define REVERSE_MUTE						// @netzmark, if uncommented it will enable feture to mute audio while Reverse.  It can be enabled/disabled inside baccable SETUP menu
+	// #define FULL_CHARGE						// @netzmark, if uncommented it will enable "Full Charge" functionality by default. It can be enabled/disabled inside baccable SETUP menu
+
 	
 	// The following defines are used, if uncommented, by C2baccable board:
 

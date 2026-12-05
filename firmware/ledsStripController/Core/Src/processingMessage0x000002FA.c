@@ -43,8 +43,108 @@
 	    group_step = 0;
 	}
 
-#endif
     /* @netzmark - end */
+
+	uint8_t getNextVisibleSubmenuItem(uint8_t current, uint8_t minIdx, uint8_t maxIdx) {
+    uint8_t next = current;
+    for (uint8_t i = 0; i <= (maxIdx - minIdx); i++) {
+        next++;
+        if (next > maxIdx) next = minIdx;
+        if (isMainMenuItemVisible(next)) return next;
+    }
+    return minIdx;
+}
+
+uint8_t getPrevVisibleSubmenuItem(uint8_t current, uint8_t minIdx, uint8_t maxIdx) {
+    uint8_t prev = current;
+    for (uint8_t i = 0; i <= (maxIdx - minIdx); i++) {
+        if (prev <= minIdx) prev = maxIdx;
+        else prev--;
+        if (isMainMenuItemVisible(prev)) return prev;
+    }
+    return minIdx;
+}
+
+void handleMenuStepDown(uint8_t jumpTen) {
+		if (dashboard_menu_indent_level == 0) {
+		main_dashboardPageIndex++;
+		if (main_dashboardPageIndex >= dashboard_main_menu_array_len) main_dashboardPageIndex = 0;
+		sendMainDashboardPageToSlaveBaccable();
+		return;
+	}
+	if (dashboard_menu_indent_level == 1) {
+		if (main_dashboardPageIndex >= 6 && main_dashboardPageIndex <= 13) {
+			main_dashboardPageIndex = getNextVisibleSubmenuItem(main_dashboardPageIndex, 6, 13);
+			sendMainDashboardPageToSlaveBaccable();
+			return;
+		}
+		if (main_dashboardPageIndex >= 14 && main_dashboardPageIndex <= 19) {
+			main_dashboardPageIndex = getNextVisibleSubmenuItem(main_dashboardPageIndex, 14, 19);
+			sendMainDashboardPageToSlaveBaccable();
+			return;
+		}
+		if (main_dashboardPageIndex == 1) {
+			uint8_t total = function_is_diesel_enabled ? total_pages_in_dashboard_menu_diesel : total_pages_in_dashboard_menu_gasoline;
+			dashboardPageIndex = (dashboardPageIndex + (jumpTen ? 10 : 1) >= total) ? 0 : dashboardPageIndex + (jumpTen ? 10 : 1);
+			dashboardPageIndex = getNextVisibleParam(dashboardPageIndex);
+			dashboardParamCouple[0] = NAN; dashboardParamCouple[1] = NAN;
+			sendDashboardPageToSlaveBaccable();
+		} else if (main_dashboardPageIndex == 4) {
+			setup_dashboardPageIndex = (setup_dashboardPageIndex + (jumpTen ? 10 : 1) >= total_pages_in_setup_dashboard_menu) ? 0 : setup_dashboardPageIndex + (jumpTen ? 10 : 1);
+			sendSetupDashboardPageToSlaveBaccable();
+		} else if (main_dashboardPageIndex == 5) {
+			params_setup_dashboardPageIndex = (params_setup_dashboardPageIndex + (jumpTen ? 10 : 1) > total_pages_in_params_setup_dashboard_menu) ? 0 : params_setup_dashboardPageIndex + (jumpTen ? 10 : 1);
+			sendParamsSetupDashboardPageToSlaveBaccable();
+		}
+	} else if (dashboard_menu_indent_level == 2 && main_dashboardPageIndex == 14 && faultsStateMachine == 3 && faultsDTCcount > 0) {
+		if (++faultsDTCsubmenuIndex >= faultsDTCcount) faultsDTCsubmenuIndex = 0;
+		sendMainDashboardPageToSlaveBaccable();
+	}
+}
+
+
+void handleMenuStepUp(uint8_t jumpTen) {
+	if (dashboard_menu_indent_level == 0) {
+		if (main_dashboardPageIndex == 0) main_dashboardPageIndex = dashboard_main_menu_array_len - 1;
+		else main_dashboardPageIndex--;
+		sendMainDashboardPageToSlaveBaccable();
+		return;
+	}
+	if (dashboard_menu_indent_level == 1) {
+		if (main_dashboardPageIndex >= 6 && main_dashboardPageIndex <= 13) {
+			main_dashboardPageIndex = getPrevVisibleSubmenuItem(main_dashboardPageIndex, 6, 13);
+			sendMainDashboardPageToSlaveBaccable();
+			return;
+		}
+		if (main_dashboardPageIndex >= 14 && main_dashboardPageIndex <= 19) {
+			main_dashboardPageIndex = getPrevVisibleSubmenuItem(main_dashboardPageIndex, 14, 19);
+			sendMainDashboardPageToSlaveBaccable();
+			return;
+		}
+		if (main_dashboardPageIndex == 1) {
+			uint8_t total = function_is_diesel_enabled ? total_pages_in_dashboard_menu_diesel : total_pages_in_dashboard_menu_gasoline;
+			uint8_t step = jumpTen ? 10 : 1;
+			dashboardPageIndex = (dashboardPageIndex >= step) ? (dashboardPageIndex - step) : (total - 1);
+			dashboardPageIndex = getPreviousVisibleParam(dashboardPageIndex);
+			sendDashboardPageToSlaveBaccable();
+		}
+				else if (main_dashboardPageIndex == 4) {
+			uint8_t step = jumpTen ? 10 : 1;
+			setup_dashboardPageIndex = (setup_dashboardPageIndex >= step) ? (setup_dashboardPageIndex - step) : (total_pages_in_setup_dashboard_menu - 1);
+			sendSetupDashboardPageToSlaveBaccable();
+		} else if (main_dashboardPageIndex == 5) {
+			uint8_t step = jumpTen ? 10 : 1;
+			params_setup_dashboardPageIndex = (params_setup_dashboardPageIndex >= step) ? (params_setup_dashboardPageIndex - step) : (total_pages_in_params_setup_dashboard_menu - 1);
+			sendParamsSetupDashboardPageToSlaveBaccable();
+		}
+	}
+	else if (dashboard_menu_indent_level == 2 && main_dashboardPageIndex == 14 && faultsStateMachine == 3 && faultsDTCcount > 0) {
+		faultsDTCsubmenuIndex = (faultsDTCsubmenuIndex == 0) ? (faultsDTCcount - 1) : (faultsDTCsubmenuIndex - 1);
+		sendMainDashboardPageToSlaveBaccable();
+	}
+}
+
+#endif
 
 void processingMessage0x000002FA(){
 	// Button is pressed on left area of the wheel
@@ -179,515 +279,82 @@ void processingMessage0x000002FA(){
 			}
 		}
 
-
-
 		//if(cruiseControlDisabled && ACC_Disabled){ //if we are allowed to press buttons, use them in baccable menu
 		if(cruiseControlDisabled && (ACC_status==0)){ //if we are allowed to press buttons (CC and ACC disabled), use them in baccable menu
 			switch(rx_msg_data[0]){
-				case 0x18://if cruise control speed reduction button was pressed, user wants to see next page
-					if(wheelPressedButtonID==0x10 && baccableDashboardMenuVisible){ //if button released, use pressed button
-						wheelPressedButtonID=0x18; //avoid to return here
-						resetDashboardTimers(); // @netzmark to speed-up clicks reaction
-						if(commandsMenuEnabled){
-							switch(dashboard_menu_indent_level){
-								case 0: //main menu
-									main_dashboardPageIndex+= 1; //set next page
+				case 0x18: // soft speed decrease (1 step down)
+				case 0x20: // strong speed decrease (10 steps down)
+				case 0x08: // soft speed increase (1 step up)
+				case 0x00: // strong speed increase (10 steps up)
+					if(commandsMenuEnabled && baccableDashboardMenuVisible){
+						uint8_t btn = rx_msg_data[0];
+						uint8_t triggerStep = 0;
 
-									if(function_read_faults_enabled==0){
-										if(main_dashboardPageIndex==2) main_dashboardPageIndex++;
-									}
-
-									if(function_clear_faults_enabled==0){
-										if(main_dashboardPageIndex==3) main_dashboardPageIndex++;
-									}
-
-									if(function_dyno_mode_master_enabled==0){
-										if(main_dashboardPageIndex==5) main_dashboardPageIndex++;
-									}
-
-//									if(function_esc_tc_customizator_enabled==0){	// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==6) main_dashboardPageIndex++;
-//									}
-
-									if(function_front_brake_forcer_master==0){
-										if(main_dashboardPageIndex==7) main_dashboardPageIndex++;
-									}
-
-									if(function_4wd_disabler_enabled==0){
-										if(main_dashboardPageIndex==8) main_dashboardPageIndex++;
-									}
-
-//									if(HAS_function_enabled==0){		 			// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==11) main_dashboardPageIndex++;
-//									}
-
-									if(QV_exhaust_flap_function_enabled==0){
-										if(main_dashboardPageIndex==12) main_dashboardPageIndex++;
-									}
-
-									if(main_dashboardPageIndex>=dashboard_main_menu_array_len)  main_dashboardPageIndex=0; // make a rotative menu
-									//onboardLed_blue_on();
-
-									sendMainDashboardPageToSlaveBaccable();//send dashboard page via usb
-									break;
-								case 1:
-									if(main_dashboardPageIndex==1){ //we are in show params submenu
-										dashboardPageIndex += 1; //set next page
-										if(function_is_diesel_enabled==1){
-											if(dashboardPageIndex>=total_pages_in_dashboard_menu_diesel)  dashboardPageIndex=0; // make a rotative menu
-										}else{
-											if(dashboardPageIndex>=total_pages_in_dashboard_menu_gasoline)  dashboardPageIndex=0; // make a rotative menu
-										}
-
-										dashboardPageIndex=getNextVisibleParam(dashboardPageIndex);
-										//onboardLed_blue_on();
-										dashboardParamCouple[0]=NAN;//zeroize params
-										dashboardParamCouple[1]=NAN;//zeroize params
-
-										sendDashboardPageToSlaveBaccable(); //send dashboard page to BH
-									}
-									if(main_dashboardPageIndex==9){ //we are in setup menu
-										setup_dashboardPageIndex+=1;//set next page
-										//if(setup_dashboardPageIndex==2) setup_dashboardPageIndex++; //future growth
-
-										//if(setup_dashboardPageIndex==8) setup_dashboardPageIndex++; //future growth
-
-										if(setup_dashboardPageIndex>=total_pages_in_setup_dashboard_menu)  setup_dashboardPageIndex=0; // make a rotative menu
-
-										//onboardLed_blue_on();
-										sendSetupDashboardPageToSlaveBaccable(); //send
-									}
-									if(main_dashboardPageIndex==10){ //we are in params setup menu
-										params_setup_dashboardPageIndex+=1;//set next page
-										if(params_setup_dashboardPageIndex>total_pages_in_params_setup_dashboard_menu)  params_setup_dashboardPageIndex=0; // make a rotative menu
-										sendParamsSetupDashboardPageToSlaveBaccable(); //send
-									}
-									if(main_dashboardPageIndex==2 && faultsStateMachine==3 && faultsDTCcount>0){ //readFaults 12/08/2026
-										faultsDTCsubmenuIndex++;
-										if(faultsDTCsubmenuIndex>=faultsDTCcount) faultsDTCsubmenuIndex=0;
-										sendMainDashboardPageToSlaveBaccable();
-									}
-									break;
-								default:
-									break; //unexpected
+						if(wheelPressedButtonID == 0x10){
+							// Pierwsze wykrycie wciśnięcia -> dokładnie 1 krok
+							wheelPressedButtonID = btn;
+							lastPressedWheelButtonTime = currentTime;
+							triggerStep = 1;
+						}else if(wheelPressedButtonID == btn){
+							// Przytrzymanie przycisku -> po 500ms powtarzaj co 150ms
+							if(currentTime - lastPressedWheelButtonTime > 500){
+								lastPressedWheelButtonTime = currentTime - 350;
+								triggerStep = 1;
 							}
+						}
+
+						if(triggerStep){
+							resetDashboardTimers();
+							if(btn == 0x18) handleMenuStepDown(0);
+							else if(btn == 0x20) handleMenuStepDown(1);
+							else if(btn == 0x08) handleMenuStepUp(0);
+							else if(btn == 0x00) handleMenuStepUp(1);
 						}
 					}
 					break;
-				case 0x20://if cruise control speed strong reduction button was pressed, user wants to jump 10 pages forward
-						if(wheelPressedButtonID==0x18 && baccableDashboardMenuVisible){ //if button released, use pressed button
-							wheelPressedButtonID=0x20; //avoid to return here
-							resetDashboardTimers(); // @netzmark to speed-up clicks reaction
-							if(commandsMenuEnabled){
-								switch(dashboard_menu_indent_level){
-									case 0: //main menu
-										main_dashboardPageIndex+= 1; //set next page
-										if(function_read_faults_enabled==0){
-											if(main_dashboardPageIndex==2) main_dashboardPageIndex++;
-										}
-										if(function_clear_faults_enabled==0){
-											if(main_dashboardPageIndex==3) main_dashboardPageIndex++;
-										}
 
-										if(function_dyno_mode_master_enabled==0){
-											if(main_dashboardPageIndex==5) main_dashboardPageIndex++;
-										}
 
-										if(function_esc_tc_customizator_enabled==0){
-											if(main_dashboardPageIndex==6) main_dashboardPageIndex++;
-										}
+			case 0x10: // button released
+				if(wheelPressedButtonID==0x89 && baccableDashboardMenuVisible==1){ //we pressed RES for at least one instant, then we released before 2 seconds, therefore we want to enter inside dashboard menu (will work only if menu is visible)
 
-										if(function_front_brake_forcer_master==0){
-											if(main_dashboardPageIndex==7) main_dashboardPageIndex++;
-										}
-
-										if(function_4wd_disabler_enabled==0){
-											if(main_dashboardPageIndex==8) main_dashboardPageIndex++;
-										}
-
-										if(HAS_function_enabled==0){
-											if(main_dashboardPageIndex==11) main_dashboardPageIndex++;
-										}
-
-										if(QV_exhaust_flap_function_enabled==0){
-											if(main_dashboardPageIndex==12) main_dashboardPageIndex++;
-										}
-
-										if(main_dashboardPageIndex>=dashboard_main_menu_array_len)  main_dashboardPageIndex=0; // make a rotative menu
-										//onboardLed_blue_on();
-										sendMainDashboardPageToSlaveBaccable();//send dashboard page to BH
-										break;
-									case 1:
-										if(main_dashboardPageIndex==1){ //we are in show params submenu
-											dashboardPageIndex += 10; //set 10 pages forward (+1 in gentle command)
-											if(function_is_diesel_enabled==1){
-												if(dashboardPageIndex>=total_pages_in_dashboard_menu_diesel)  dashboardPageIndex=0; // make a rotative menu
-											}else{
-												if(dashboardPageIndex>=total_pages_in_dashboard_menu_gasoline)  dashboardPageIndex=0; // make a rotative menu
-											}
-											dashboardPageIndex=getNextVisibleParam(dashboardPageIndex);
-												//onboardLed_blue_on();
-											dashboardParamCouple[0]=NAN;//zeroize params
-											dashboardParamCouple[1]=NAN;//zeroize params
-											sendDashboardPageToSlaveBaccable(); //send dashboard page to BH
-										}
-										if(main_dashboardPageIndex==9){ //we are in setup menu
-											setup_dashboardPageIndex+=10;//set next page
-											//if(setup_dashboardPageIndex==2) setup_dashboardPageIndex++; //future growth
-											//if(setup_dashboardPageIndex==8) setup_dashboardPageIndex++; //future growth
-											if(setup_dashboardPageIndex>=total_pages_in_setup_dashboard_menu)  setup_dashboardPageIndex=0; // make a rotative menu
-											//onboardLed_blue_on();
-											sendSetupDashboardPageToSlaveBaccable(); //send
-										}
-										if(main_dashboardPageIndex==10){ //we are in params setup menu
-											params_setup_dashboardPageIndex+=10;//set next page
-											if(params_setup_dashboardPageIndex>total_pages_in_params_setup_dashboard_menu)  params_setup_dashboardPageIndex=0; // make a rotative menu
-											//onboardLed_blue_on();
-											sendParamsSetupDashboardPageToSlaveBaccable(); //send
-										}
-										if(main_dashboardPageIndex==2 && faultsStateMachine==3 && faultsDTCcount>0){ //readFaults 12/08/2026
-											faultsDTCsubmenuIndex++;
-											if(faultsDTCsubmenuIndex>=faultsDTCcount) faultsDTCsubmenuIndex=0;
-											sendMainDashboardPageToSlaveBaccable();
-										}
-										break;
-									default:
-										break; //unexpected
-								}
-							}
+					if(dashboard_menu_indent_level==0){
+						switch(main_dashboardPageIndex){
+							case 1: //show params
+								dashboard_menu_indent_level++;
+								dashboardParamCouple[0]=NAN;//zeroize params
+								dashboardParamCouple[1]=NAN;//zeroize params
+								sendDashboardPageToSlaveBaccable();
+								break;
+							case 2: // Quick Actions folder
+								dashboard_menu_indent_level = 1;
+								main_dashboardPageIndex = getNextVisibleSubmenuItem(13, 6, 13);
+								resetDashboardTimers();
+								sendMainDashboardPageToSlaveBaccable();
+								break;
+							case 3: // Service / Tools folder
+								dashboard_menu_indent_level = 1;
+								main_dashboardPageIndex = getNextVisibleSubmenuItem(19, 14, 19);
+								resetDashboardTimers();
+								sendMainDashboardPageToSlaveBaccable();
+								break;
+							case 4: //setup menu
+							    dashboard_menu_indent_level++;
+							    resetDashboardTimers(); //@netzmark to speed-up clicks reaction
+							    sendSetupDashboardPageToSlaveBaccable();
+							    break;
+							case 5: //params setup menu
+							    dashboard_menu_indent_level++;
+							    resetDashboardTimers(); //@netzmark to speed-up clicks reaction
+							    sendParamsSetupDashboardPageToSlaveBaccable();
+							    break;
+							    // @netzmark change
+							default:
+								break;
 						}
-
-						break;
-				case 0x08: //if cruise control speed increase button was pressed, user wants to see previous page
-					if(wheelPressedButtonID==0x10 && baccableDashboardMenuVisible){ //if button released, use pressed button
-						wheelPressedButtonID=0x08; //avoid to enter again here
-						resetDashboardTimers(); // @netzmark to speed-up clicks reaction
-						if(commandsMenuEnabled){
-							switch(dashboard_menu_indent_level){
-								case 0: //main menu
-									main_dashboardPageIndex-= 1; //set next page
-
-									if(main_dashboardPageIndex>=dashboard_main_menu_array_len)  main_dashboardPageIndex=dashboard_main_menu_array_len-1; // make a rotative menu
-
-//									if(QV_exhaust_flap_function_enabled==0){		// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==12) main_dashboardPageIndex--;
-//									}
-
-//									if(HAS_function_enabled==0){				 	// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==11) main_dashboardPageIndex--;
-//									}
-
-//									if(function_4wd_disabler_enabled==0){			// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==8) main_dashboardPageIndex--;
-//										}
-
-//									if(function_front_brake_forcer_master==0){		// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==7) main_dashboardPageIndex--;
-//									}
-									
-//									if(function_esc_tc_customizator_enabled==0){	// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==6) main_dashboardPageIndex--;
-//									}
-
-//									if(function_dyno_mode_master_enabled==0){		// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==5) main_dashboardPageIndex--;
-//									}
-
-//									if(function_clear_faults_enabled==0){			// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==3) main_dashboardPageIndex--;
-//									}
-
-//										if(function_read_faults_enabled==0){		// @netzmark to skip not needed info, it should be still visible at longClick
-										if(main_dashboardPageIndex==2) main_dashboardPageIndex--;
-//									}
-									//onboardLed_blue_on();
-
-									sendMainDashboardPageToSlaveBaccable();//send dashboard page via usb
-									break;
-								case 1:
-									if(main_dashboardPageIndex==1){ //we are in show params submenu
-										dashboardPageIndex -= 1; //set previous page
-										if(function_is_diesel_enabled==1){
-											if(dashboardPageIndex>=total_pages_in_dashboard_menu_diesel)  dashboardPageIndex=total_pages_in_dashboard_menu_diesel-1; // make a rotative menu
-										}else{
-											if(dashboardPageIndex>=total_pages_in_dashboard_menu_gasoline)  dashboardPageIndex=total_pages_in_dashboard_menu_gasoline-1; // make a rotative menu
-										}
-										dashboardPageIndex=getPreviousVisibleParam(dashboardPageIndex);
-										//onboardLed_blue_on();
-										dashboardParamCouple[0]=NAN;//zeroize params
-										dashboardParamCouple[1]=NAN;//zeroize params
-										sendDashboardPageToSlaveBaccable(); //send dashboard page to BH
-									}
-									if(main_dashboardPageIndex==9){ //we are in setup menu
-										setup_dashboardPageIndex-=1;//set next page
-										//if(setup_dashboardPageIndex==8) setup_dashboardPageIndex--; //future growth
-										//if(setup_dashboardPageIndex==2) setup_dashboardPageIndex--; //future growth
-
-										if(setup_dashboardPageIndex>=total_pages_in_setup_dashboard_menu)  setup_dashboardPageIndex=total_pages_in_setup_dashboard_menu-1; // make a rotative menu
-										//onboardLed_blue_on();
-										sendSetupDashboardPageToSlaveBaccable(); //send
-									}
-									if(main_dashboardPageIndex==10){ //we are in params setup menu
-										params_setup_dashboardPageIndex-=1;//set next page
-										if(params_setup_dashboardPageIndex>total_pages_in_params_setup_dashboard_menu)  params_setup_dashboardPageIndex=total_pages_in_params_setup_dashboard_menu; // make a rotative menu
-										//onboardLed_blue_on();
-										sendParamsSetupDashboardPageToSlaveBaccable(); //send
-									}
-									if(main_dashboardPageIndex==2 && faultsStateMachine==3 && faultsDTCcount>0){ //readFaults 12/08/2026
-										if(faultsDTCsubmenuIndex==0) faultsDTCsubmenuIndex=faultsDTCcount-1;
-										else faultsDTCsubmenuIndex--;
-										sendMainDashboardPageToSlaveBaccable();
-									}
-									break;
-								default:
-									break; //unexpected
-							}
-						}
-					}
-					break;
-				case 0x00: //if cruise control speed strong increase button was pressed, user wants to jump 10 pages before
-						if(wheelPressedButtonID==0x08 && baccableDashboardMenuVisible){
-							wheelPressedButtonID=0x00; //avoid to return here
-							resetDashboardTimers(); // @netzmark to speed-up clicks reaction
-							if(commandsMenuEnabled){
-								switch(dashboard_menu_indent_level){
-									case 0: //main menu
-										main_dashboardPageIndex-= 1; //set next page
-										if(main_dashboardPageIndex>=dashboard_main_menu_array_len)  main_dashboardPageIndex=dashboard_main_menu_array_len-1; // make a rotative menu
-
-										if(QV_exhaust_flap_function_enabled==0){
-											if(main_dashboardPageIndex==12) main_dashboardPageIndex--;
-										}
-
-										if(HAS_function_enabled==0){
-											if(main_dashboardPageIndex==11) main_dashboardPageIndex--;
-										}
-
-										if(function_4wd_disabler_enabled==0){
-											if(main_dashboardPageIndex==8) main_dashboardPageIndex--;
-										}
-										if(function_front_brake_forcer_master==0){
-											if(main_dashboardPageIndex==7) main_dashboardPageIndex--;
-										}
-										if(function_esc_tc_customizator_enabled==0){
-											if(main_dashboardPageIndex==6) main_dashboardPageIndex--;
-										}
-										if(function_dyno_mode_master_enabled==0){
-											if(main_dashboardPageIndex==5) main_dashboardPageIndex--;
-										}
-
-										if(main_dashboardPageIndex==4) main_dashboardPageIndex--;
-
-										if(function_clear_faults_enabled==0){
-											if(main_dashboardPageIndex==3) main_dashboardPageIndex--;
-										}
-										if(function_read_faults_enabled==0){
-											if(main_dashboardPageIndex==2) main_dashboardPageIndex--;
-										}
-										//onboardLed_blue_on();
-										sendMainDashboardPageToSlaveBaccable();//send dashboard page via usb
-										break;
-									case 1:
-										if(main_dashboardPageIndex==1){ //we are in show params submenu
-											dashboardPageIndex -= 10; //set 10 pages backward
-
-											if(function_is_diesel_enabled==1){
-												if(dashboardPageIndex>=total_pages_in_dashboard_menu_diesel)  dashboardPageIndex=0; // stay at zero.
-											}else{
-												if(dashboardPageIndex>=total_pages_in_dashboard_menu_gasoline)  dashboardPageIndex=0; // stay at zero.
-											}
-											dashboardPageIndex=getPreviousVisibleParam(dashboardPageIndex);
-
-
-											//onboardLed_blue_on();
-											dashboardParamCouple[0]=NAN;//zeroize params
-											dashboardParamCouple[1]=NAN;//zeroize params
-											sendDashboardPageToSlaveBaccable(); //send dashboard page to BH
-										}
-										if(main_dashboardPageIndex==9){ //we are in setup menu
-											setup_dashboardPageIndex-=10;//set prev page
-											//if(setup_dashboardPageIndex==8) setup_dashboardPageIndex--; //future growth
-											//if(setup_dashboardPageIndex==2) setup_dashboardPageIndex--; //future growth
-											if(setup_dashboardPageIndex>=total_pages_in_setup_dashboard_menu)  setup_dashboardPageIndex=0; // make a rotative menu
-											//onboardLed_blue_on();
-											sendSetupDashboardPageToSlaveBaccable(); //send
-										}
-										if(main_dashboardPageIndex==10){ //we are in params setup menu
-											params_setup_dashboardPageIndex-=10;//set prev page
-											if(params_setup_dashboardPageIndex>total_pages_in_params_setup_dashboard_menu)  params_setup_dashboardPageIndex=0; // make a rotative menu
-											//onboardLed_blue_on();
-											sendParamsSetupDashboardPageToSlaveBaccable(); //send
-										}
-										if(main_dashboardPageIndex==2 && faultsStateMachine==3 && faultsDTCcount>0){ //readFaults 12/08/2026
-											if(faultsDTCsubmenuIndex==0) faultsDTCsubmenuIndex=faultsDTCcount-1;
-											else faultsDTCsubmenuIndex--;
-											sendMainDashboardPageToSlaveBaccable();
-										}
-										break;
-									default:
-										break; //unexpected
-								}
-							}
-						}
-						break;
-				case 0x10: // button released
-					if(wheelPressedButtonID==0x89 && baccableDashboardMenuVisible==1){ //we pressed RES for at least one instant, then we released before 2 seconds, therefore we want to enter inside dashboard menu (will work only if menu is visible)
-
-						if(dashboard_menu_indent_level==0){
-							switch(main_dashboardPageIndex){
-								case 1: //show params
-									dashboard_menu_indent_level++;
-									dashboardParamCouple[0]=NAN;//zeroize params
-									dashboardParamCouple[1]=NAN;//zeroize params
-									sendDashboardPageToSlaveBaccable();
-									break;
-								case 2: //read faults //readFaults 12/08/2026
-									// Reset DTC precedenti e avvia sequenza UDS verso Body ECU (0x40); poi, se la lista non e' piena, ECM (0x10) //readFaults ECM 10/10/2026
-									faultsDTCcount         = 0;
-									faultsDTCtotal         = 0; // readFaults fix 05/10/2026
-									faultsDTCbodyCount     = 0; //readFaults ECM 10/10/2026
-									faultsDTCecmEnd        = 0; //readFaults ABS 10/10/2026
-									faultsDTCsubmenuIndex  = 0;
-									faultsStartEcuSession(FAULTS_ECU_BODY); // 10 03 to the BODY, state 0 //readFaults ECM 10/10/2026
-									dashboard_menu_indent_level++;
-									sendMainDashboardPageToSlaveBaccable(); // mostra WAIT
-									break;
-								case 3: //clear faults
-									clearFaultsRequest=255;
-									break;
-								case 4: //Immo
-									// nothing to do
-									break;
-								case 5: // toggle dyno status
-									//send request thu serial line
-									if(carSteadyCounter>=100){ //car is steady since at least 1 second
-										uint8_t tmpArr1[2]={C2BusID,C2cmdtoggleDyno};
-										addToUARTSendQueue(tmpArr1, 2);
-									}else{
-										printStopTheCar=2;//print message "stop the car"
-									}
-									break;
-								case 6: //toggle ESC/TC
-									//send request thu serial line
-									uint8_t tmpArr2[2]={C2BusID,C2cmdtoggleEscTc};
-									addToUARTSendQueue(tmpArr2, 2);
-									break;
-								case 7: //toggle front brake
-
-									if(front_brake_forced>0){ //toggle front brake
-										if(launch_assist_enabled==1){ //if assist is enabled (by default it is enabled)
-											launch_assist_enabled=0; //disable assist
-										}else{ //launch assist is not enabled, but brakes are forced
-											//send serial message to C2 baccable, to RELEASE front brakes
-											uint8_t tmpArr3[2]={C2BusID,C2cmdNormalFrontBrake};
-											addToUARTSendQueue(tmpArr3, 2);
-										}
-									}else{
-										if(currentSpeed_km_h==0){
-											if(!DynoModeEnabledOnMaster){
-												printEnableDyno=2; //print message Enable DYNO
-											}else{
-												/* This commented part is a test... not working now
-
-
-												//if dyno function is enabled but dyno is not enabled, enable dyno
-												if(function_dyno_mode_master_enabled){
-													if(DynoModeEnabledOnMaster==0){
-														//send serial message to C2 baccable, to enable dyno
-														uint8_t tmpArr4[2]={C2BusID,C2cmdForceFrontBrake};
-														addToUARTSendQueue(tmpArr4, 2);
-													}
-												}
-
-												//if 4wd function is enabled but 4wd is not disabled, disable 4wd
-												if(function_4wd_disabler_enabled){
-													if(_4wd_disabled==0){
-														//seend messages to disable	4wd
-														//TBDone.......
-													}
-												}
-												*/
-												//send serial message to C2 baccable, to force front brakes
-												uint8_t tmpArr5[2]={C2BusID,C2cmdForceFrontBrake};
-												addToUARTSendQueue(tmpArr5, 2);
-											}
-										}else{
-											printStopTheCar=2;//print message "stop the car"
-										}
-									}
-
-
-									break;
-								case 8: //toggle 4wd
-									if(_4wd_disabled>0){ //toggle 4dw disable
-										_4wd_disabled=0;
-										//update text
-										dashboard_main_menu_array[main_dashboardPageIndex][4]=' '; //enabled
-										dashboard_main_menu_array[main_dashboardPageIndex][5]='E';
-										dashboard_main_menu_array[main_dashboardPageIndex][6]='n';
-										commandsMenuEnabled=1;//enable menu commands
-									}else{
-										if(carSteadyCounter>=100){ //car is steady since at least one second
-											_4wd_disabled=4;
-											//update text
-											dashboard_main_menu_array[main_dashboardPageIndex][4]='D'; //disabled
-											dashboard_main_menu_array[main_dashboardPageIndex][5]='i';
-											dashboard_main_menu_array[main_dashboardPageIndex][6]='s';
-											//commandsMenuEnabled=0;//disable menu commands // 4wd constraint relax change 24/08/2026
-										}else{
-											printStopTheCar=2;//print message "stop the car"
-										}
-									}
-									break;
-									//* @netzmark change
-//								case 9: //setup menu
-//								case 10: //params setup menu
-//									dashboard_menu_indent_level++;
-//									break;
-								case 9: //setup menu
-								    dashboard_menu_indent_level++;
-								    resetDashboardTimers(); //@netzmark to speed-up clicks reaction
-								    sendSetupDashboardPageToSlaveBaccable();
-								    break;
-								case 10: //params setup menu
-								    dashboard_menu_indent_level++;
-								    resetDashboardTimers(); //@netzmark to speed-up clicks reaction
-								    sendParamsSetupDashboardPageToSlaveBaccable();
-								    break;
-								    // @netzmark change
-								case 11: //toggle HAS function
-									HAS_buttonPressRequested=5;
-									//inform Slave baccable C2
-									uint8_t tmpArr3[2]={C2BusID,C2cmdToggleHas};
-									addToUARTSendQueue(tmpArr3, 2);
-									break;
-								case 12: //toggle QV Exhaust Valve
-									exhaustValvesToggle(); //QV and chinese valves, remembered while the engine is off //exhaust valves memory 11/10/2026
-									break;
-								case 13: //save Log to filesystem
-									//inform Slave baccable C2 and BH
-									uint8_t tmpArr4[2]={C2_Bh_BusID,C2_Bh_cmdFunction_Save_Log_to_File};
-									addToUARTSendQueue(tmpArr4, 2);
-
-									break;
-								case 14: //reset statistics
-									resetStatisticsOnFlash();
-									break;
-								case 15: //Max Hold toggle
-									maxHold_enabled=!maxHold_enabled;
-									if(maxHold_enabled){
-										//force fresh start: next parameter update will initialise max hold from scratch
-										dashboardParamCouple[0]=NAN;
-										dashboardParamCouple[1]=NAN;
-									}
-									break;
-								default:
-									break;
-							}
 
 						}else{ //indent level >0
 							switch(main_dashboardPageIndex){
-								case 9: //setup menu
+								case 4: //setup menu
 									switch(setup_dashboardPageIndex){
 										case 0: //{'S','A','V','E','&','E','X','I','T',},
 											//if some change occurred
@@ -723,7 +390,8 @@ void processingMessage0x000002FA(){
 												((uint16_t)snifferFunctionEnabled						!= readFromFlash(31))	|| //SNIFFER //sniffer function 24/08/2026
 												((uint16_t)elm327FunctionEnabled						!= readFromFlash(32))	|| //ELM327 //elm327 function 26/08/2026
 												((uint16_t)dnaMemoryFunctionEnabled						!= readFromFlash(33))	|| //DNA_MEMORY //DNA memory 18/10/2026
-												((uint16_t)reverseMuteFunctionEnabled					!= readFromFlash(34))	){ //@netzmark MUTE_ON_REVERSE menu
+												((uint16_t)reverseMuteFunctionEnabled					!= readFromFlash(34))	|| //@netzmark MUTE_ON_REVERSE menu
+												((uint16_t)fullChargeFunctionEnabled					!= readFromFlash(35))	){ //@netzmark fullChargeFunction menu
 													//sniffer function 24/08/2026 - BEGIN
 													//the only setting here with a real hardware side effect (usb re-enumeration), so unlike every
 													//other setting above it is deliberately applied here, at save&exit, rather than immediately on
@@ -784,7 +452,6 @@ void processingMessage0x000002FA(){
 											//just for debug
 											//uint8_t tmpArr3[1]={BhBusChimeRequest}; //play sound
 											//addToUARTSendQueue(tmpArr3, 1);
-
 											break;
 										case 8: //{'O',' ',' ','S','e','a','t','b','e','l','t',' ','A','l','a','r','m',' '},
 											function_seatbelt_alarm_enabled=!function_seatbelt_alarm_enabled;
@@ -794,7 +461,6 @@ void processingMessage0x000002FA(){
 											break;
 										case 10: //{'[',' ',']','E','S','C','/','T','C',' ','C','u','s','t','o','m','.',},
 											function_esc_tc_customizator_enabled = !function_esc_tc_customizator_enabled;
-
 											//send messages to slave boards
 											uint8_t tmpArr0[2]={C2_Bh_BusID,C2_Bh_cmdFunction_ESC_TC_Enabled};
 											if(!function_esc_tc_customizator_enabled){
@@ -815,7 +481,6 @@ void processingMessage0x000002FA(){
 										case 14: //{'[',' ',']','4','W','D',' ','D','i','s','a','b','l','e','r',},
 											function_4wd_disabler_enabled=!function_4wd_disabler_enabled;
 											if(!function_4wd_disabler_enabled) show_4wd_disabled_overlay=0; // 4wd constraint relax change 24/08/2026
-
 											break;
 										case 15: //{'[',' ',']','C','l','e','a','r',' ','F','a','u','l','t','s',},
 											function_clear_faults_enabled=!function_clear_faults_enabled;
@@ -857,7 +522,6 @@ void processingMessage0x000002FA(){
 											pedal_map_power=pedal_map_power+2;
 											if(pedal_map_power>10) pedal_map_power=-10;
 											currentSchizzaforteMap='-';//forget previous setting
-
 											break;
 										case 22: // {'O',' ',' ','P','a','r','k',' ','M','i','r','r','o','r',' ',' ',' ',' '},
 											function_park_mirror=!function_park_mirror;
@@ -890,7 +554,6 @@ void processingMessage0x000002FA(){
 											uint8_t tmpArr5[2]={C2_Bh_BusID,C2_Bh_cmdFunctHAS_Disabled};
 											if(HAS_function_enabled) tmpArr5[1]=C2_Bh_cmdFunctHAS_Enabled;
 											addToUARTSendQueue(tmpArr5, 2);
-
 											break;
 										case 27: //{'O',' ',' ','E','x','h','a','u','s','t',' ','F','l','a','p'}, " DR" at the end with value 2 //exhaust valves DR 11/10/2026
 											QV_exhaust_flap_function_enabled++;
@@ -925,19 +588,16 @@ void processingMessage0x000002FA(){
 											if(reverseMuteFunctionEnabled) tmpArrMute[1] = BHcmdFunctReverseMuteEnabled;
 											addToUARTSendQueue(tmpArrMute, 2);
 											break;
+										case 33: //Full Charge //@netzmark fullChargeFunction menu
+											fullChargeFunctionEnabled = !fullChargeFunctionEnabled;
+											break;
 										default:
 											break;
 									}
 									resetDashboardTimers(); //@netzmark to speed-up clicks reaction XX
 									sendSetupDashboardPageToSlaveBaccable();
 									break;
-								case 2: //read faults - ritorna al menu principale //readFaults 12/08/2026
-									SNIFFER_DEBUG1(0x2508, faultsStateMachine); //read faults: user left the page, sequence stopped. v1=state at exit //readFaults debug 05/10/2026
-									faultsStateMachine = 0xFF; // interrompe eventuale sequenza UDS in corso
-									dashboard_menu_indent_level = 0;
-									sendMainDashboardPageToSlaveBaccable();
-									break;
-								case 10: //PARAMS SETUP MENU
+								case 5: //PARAMS SETUP MENU
 									switch(params_setup_dashboardPageIndex){
 										case 0: //{'S','A','V','E','&','E','X','I','T',},
 											saveShownParamsOnflash();
@@ -952,6 +612,129 @@ void processingMessage0x000002FA(){
 											break;
 									}
 									break;
+								case 13: // < BACK from Quick Actions
+								case 19: // < BACK from Service / Tools
+									main_dashboardPageIndex = (main_dashboardPageIndex == 13) ? 2 : 3;
+									dashboard_menu_indent_level = 0;
+									resetDashboardTimers();
+									sendMainDashboardPageToSlaveBaccable();
+									break;
+								//case 6: // Immo (status only)
+								case 6: // Immo toggle
+									#ifndef PERMANENTLY_DISABLE_IMMO
+									//if (currentRpmSpeed > 400 && ((currentGear == 0) || ((currentGear == 0x0F) && (carSteadyCounter == 200)))) {
+									//if (carSteadyCounter >= 100) {
+									if (currentRpmSpeed > 400 && ((currentGear == 0) || ((currentGear == 0x0F) && (carSteadyCounter >= 100)))) {
+										immobilizerEnabled = !immobilizerEnabled;
+										floodTheBus = 0;
+										if (saveOnflash() > 253) {
+											immobilizerEnabled = !immobilizerEnabled;
+											onboardLed_red_on();
+										} else {
+											onboardLed_blue_on();
+											executeDashboardBlinks = immobilizerEnabled ? 6 : 12;
+											sendMainDashboardPageToSlaveBaccable();
+										}
+									}
+									#endif
+									break;
+								case 7: // toggle dyno status
+									if(carSteadyCounter>=100){
+										uint8_t tmpArr1[2]={C2BusID,C2cmdtoggleDyno};
+										addToUARTSendQueue(tmpArr1, 2);
+									}else{
+										printStopTheCar=2;
+									}
+									break;
+								case 8: // toggle ESC/TC
+									{
+										uint8_t tmpArr2[2]={C2BusID,C2cmdtoggleEscTc};
+										addToUARTSendQueue(tmpArr2, 2);
+									}
+									break;
+								case 9: // toggle front brake
+									if(front_brake_forced>0){
+										if(launch_assist_enabled==1){
+											launch_assist_enabled=0;
+										}else{
+											uint8_t tmpArr3[2]={C2BusID,C2cmdNormalFrontBrake};
+											addToUARTSendQueue(tmpArr3, 2);
+										}
+									}else{
+										if(currentSpeed_km_h==0){
+											if(!DynoModeEnabledOnMaster){
+												printEnableDyno=2;
+											}else{
+												uint8_t tmpArr5[2]={C2BusID,C2cmdForceFrontBrake};
+												addToUARTSendQueue(tmpArr5, 2);
+											}
+										}else{
+											printStopTheCar=2;
+										}
+									}
+									break;
+								case 10: // toggle 4wd
+									if(_4wd_disabled>0){
+										_4wd_disabled=0;
+										dashboard_main_menu_array[main_dashboardPageIndex][4]=' ';
+										dashboard_main_menu_array[main_dashboardPageIndex][5]='E';
+										dashboard_main_menu_array[main_dashboardPageIndex][6]='n';
+										commandsMenuEnabled=1;
+									}else{
+										if(carSteadyCounter>=100){
+											_4wd_disabled=4;
+											dashboard_main_menu_array[main_dashboardPageIndex][4]='D';
+											dashboard_main_menu_array[main_dashboardPageIndex][5]='i';
+											dashboard_main_menu_array[main_dashboardPageIndex][6]='s';
+										}else{
+											printStopTheCar=2;
+										}
+									}
+									break;
+								case 11: // toggle HAS function
+									HAS_buttonPressRequested=5;
+									{
+										uint8_t tmpArr3[2]={C2BusID,C2cmdToggleHas};
+										addToUARTSendQueue(tmpArr3, 2);
+									}
+									break;
+								case 12: // toggle QV Exhaust Valve
+									exhaustValvesToggle();
+									break;
+								case 14: // Read Faults
+									if(dashboard_menu_indent_level == 1){
+										faultsDTCcount = 0; faultsDTCtotal = 0;
+										faultsDTCbodyCount = 0; faultsDTCecmEnd = 0;
+										faultsDTCsubmenuIndex = 0;
+										faultsStartEcuSession(FAULTS_ECU_BODY);
+										dashboard_menu_indent_level = 2;
+										sendMainDashboardPageToSlaveBaccable();
+									}else{
+										SNIFFER_DEBUG1(0x2508, faultsStateMachine);
+										faultsStateMachine = 0xFF;
+										dashboard_menu_indent_level = 1;
+										sendMainDashboardPageToSlaveBaccable();
+									}
+									break;
+								case 15: // Clear Faults
+									clearFaultsRequest = 255;
+									break;
+								case 16: // Save Log to file
+									{
+										uint8_t tmpArr4[2] = {C2_Bh_BusID, C2_Bh_cmdFunction_Save_Log_to_File};
+										addToUARTSendQueue(tmpArr4, 2);
+									}
+									break;
+								case 17: // Reset Statistics
+									resetStatisticsOnFlash();
+									break;
+								case 18: // Max Hold toggle
+									maxHold_enabled = !maxHold_enabled;
+									if(maxHold_enabled){
+										*dashboardParamCouple = NAN;
+										*(dashboardParamCouple + 1) = NAN;
+									}
+									break;
 								default:
 									//we want to return main menu
 									dashboard_menu_indent_level=0;
@@ -959,9 +742,6 @@ void processingMessage0x000002FA(){
 									sendMainDashboardPageToSlaveBaccable(); //print menu
 							}
 						}
-
-
-
 					}
 					wheelPressedButtonID=0x10; //button released
 					lastPressedWheelButtonDuration=0;
@@ -975,6 +755,23 @@ void processingMessage0x000002FA(){
 						if (wheelPressedButtonID==0x10 && wheelPressedButtonID!=0x90){//we pressed RES for at least one instant
 							wheelPressedButtonID=0x89; //avoid returning here until button is not released
 						}
+						if (wheelPressedButtonID==0x89 && (lastPressedWheelButtonDuration>25) && baccableDashboardMenuVisible==1 && dashboard_menu_indent_level>0){
+							wheelPressedButtonID=0x90; // blokuje krótki klik przy puszczeniu i chroni przed zamknięciem całego menu
+							if (dashboard_menu_indent_level == 2 && main_dashboardPageIndex == 14) {
+								SNIFFER_DEBUG1(0x2508, faultsStateMachine);
+								faultsStateMachine = 0xFF;
+								dashboard_menu_indent_level = 1;
+							} else {
+								if (main_dashboardPageIndex == 4) { saveOnflash(); }
+								else if (main_dashboardPageIndex == 5) { saveShownParamsOnflash(); }
+								else if (main_dashboardPageIndex >= 6 && main_dashboardPageIndex <= 13) { main_dashboardPageIndex = 2; }
+								else if (main_dashboardPageIndex >= 14 && main_dashboardPageIndex <= 19) { main_dashboardPageIndex = 3; }
+								dashboard_menu_indent_level = 0;
+							}
+							resetDashboardTimers();
+							sendMainDashboardPageToSlaveBaccable();
+						}
+
 						if (wheelPressedButtonID==0x89 && (lastPressedWheelButtonDuration>50)){//we pressed RES for around 2 seconds, therefore we want to enable/disable Baccable menu on dashboard
 							wheelPressedButtonID=0x90; //avoid returning here until button is not released
 
@@ -989,8 +786,6 @@ void processingMessage0x000002FA(){
 								//main_dashboardPageIndex=0; //shows initial baccable version
 								//dashboard_menu_indent_level=0;
 							}
-
-
 						}
 					#endif
 
@@ -1042,3 +837,5 @@ void processingMessage0x000002FA(){
 	#endif
 
 }
+
+

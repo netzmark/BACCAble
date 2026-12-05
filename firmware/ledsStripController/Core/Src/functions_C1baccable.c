@@ -92,6 +92,7 @@
 		elm327FunctionEnabled=(uint8_t)readFromFlash(32);
 		dnaMemoryFunctionEnabled=(uint8_t)readFromFlash(33); //read again at every wake up, see dnaMemoryProcess() //DNA memory 18/10/2026
 		reverseMuteFunctionEnabled = (uint8_t)readFromFlash(34); //@netzmark MUTE_ON_REVERSE menu
+		fullChargeFunctionEnabled = (uint8_t)readFromFlash(35); //@netzmark fullChargeFunction menu
 		if(elm327FunctionEnabled && snifferFunctionEnabled==0) elm327Start();
 		//arise trigger to notify enabled functions to slave boards with dedicated messages,after some seconds
 		allProcessorsWakeupTime=currentTime;
@@ -354,94 +355,23 @@
 	}
 	//DNA memory 18/10/2026 - END
 
+	__weak void ibsChargerProcess(void) {
+		// @netzmark: private module for IBS charger
+		// Weak stub: no-op when private implementation is not linked
+	}
+
 	void C1baccablePeriodicCheck(){
 		#ifndef DISABLE_LOW_CONSUME
 			lowConsume_process();
 		#endif
 		dnaMemoryProcess(); //DNA memory 18/10/2026
+		ibsChargerProcess(); // @netzmark: private module for IBS charger
  
-		/*  @netzmark - to cheat IBS */
-		static uint8_t function_ibs_cheat_enabled = 1; //to test the function only
-		//if(function_ibs_cheat_enabled) {
-		if(function_ibs_cheat_enabled) {
-		    enum {
-		        battery_soc_min      = 75,//75
-		        battery_soc_forced   = 75,//75
-		        battery_soc_max      = 98,
-		        speed_start_cheating = 30,
-		        speed_stop_cheating  = 25
-		    };
- 
-		    static uint8_t ibs_cheat_active  = 0;
-		    static uint32_t lastSentIBS_spoof = 0;
-		    static uint8_t spoof_retry_count = 0;
-		    static uint8_t forced_soc_data[7];
- 
-		    // Static header to avoid re-initializing every 2ms loop
-		    static CAN_TxHeaderTypeDef tx_header;
-		    tx_header.StdId = 0x41A;
-		    tx_header.IDE   = CAN_ID_STD;
-		    tx_header.RTR   = CAN_RTR_DATA;
-		    tx_header.DLC   = 7; // Corrected DLC from sniffer
-		    tx_header.TransmitGlobalTime = DISABLE;
- 
-		    // 1. HYSTERESIS LOGIC: Speed-based activation
-//		    if (currentSpeed_km_h > speed_start_cheating) {
-//		        ibs_cheat_active = 1;
-//		    } else if (currentSpeed_km_h < speed_stop_cheating) {
-//		        ibs_cheat_active = 0;
-//		        spoof_retry_count = 0; // Stop any pending spoofing
-//		    }
- 
-		    //to remove after tests
-            if (requestedId == 252) {
-                ibs_cheat_active = 1;
-            } else if (requestedId != 252) {
-                ibs_cheat_active = 0;
-                spoof_retry_count = 0; // Immediate stop when switching menu
-            }
-            //to remove after tests - END
- 
-		    // 2. TRIGGER: When a new original frame is received (approx. every 100ms)
-		    if (new_41A_flag) {
-		        new_41A_flag = 0;
- 
-		        // Check activation conditions
-		        if (ibs_cheat_active &&
-		            batteryStateOfCharge >= battery_soc_min &&
-		            batteryStateOfCharge < battery_soc_max) {
- 
-		            // Clone the original 7 bytes to keep temp, current, etc.
-		            memcpy(forced_soc_data, (void*)last_41A_raw_data, 7);
- 
-		            // MODIFICATION: Inject forced SoC while preserving original Status Bit (MSB)
-		            forced_soc_data[1] = (last_41A_raw_data[1] & 0x80) | (uint8_t)battery_soc_forced;
- 
-		            // MODIFICATION type2: Inject forced SoC with setting on the Status Bit (MSB)
-		            //forced_soc_data[1] = 0x80 | (uint8_t)battery_soc_forced;
- 
-		            // Trigger the sequence: send spoof frame in the next 5 loop cycles (~10ms)
-		            // This is more effective than a tight for-loop for overriding ECU memory
-		            spoof_retry_count = 10;
-		        }
-		    }
- 
-		    // 3. EXECUTION: Send one spoof frame per loop cycle if counter is active
-		    if (spoof_retry_count > 0) {
-		        // @netzmark: Use currentTime to ensure 3ms gap between spoof frames
-		        if (currentTime - lastSentIBS_spoof >= 3) {
- 
-		            if (can_tx(&tx_header, forced_soc_data) == HAL_OK) {
-		                spoof_retry_count--;
-		                lastSentIBS_spoof = currentTime; // Update timer after successful send
-		            }
-		            //onboardLed_red_on();
-		        }
-		    } else {
-		        //onboardLed_red_off();
-		    }
-		}
-//		/*  @netzmark - END */
+/*
+ * @netzmark - to improve battery charging
+ * code moved to the private module
+ * @netzmark - END
+*/
  
 		if(QV_exhaust_flap_function_enabled){
  
@@ -960,7 +890,7 @@
 		}
 		*/
 
- /* @netzmark: to create multi parameters screens */
+/* @netzmark: to create multi parameters screens */
 		if(baccableDashboardMenuVisible) {
     switch(dashboard_menu_indent_level) {
         case 0: // Main Menu
@@ -1095,10 +1025,24 @@
     // --- 5. DISPLAY REFRESH ---
     if (currentTime - lastDisplayUpdateTime >= 500) {
         if (dashboard_menu_indent_level > 0) {
-            switch (main_dashboardPageIndex) {
-                case 1:  sendDashboardPageToSlaveBaccable(); break;             //parameters screens
-                case 9:  sendSetupDashboardPageToSlaveBaccable(); break;        //setup menu
-                case 10: sendParamsSetupDashboardPageToSlaveBaccable(); break;  //params setup menu
+			switch (main_dashboardPageIndex) {
+				case 1: sendDashboardPageToSlaveBaccable(); break;				//parameters screens
+				case 4: sendSetupDashboardPageToSlaveBaccable(); break;			//setup menu
+				case 5: sendParamsSetupDashboardPageToSlaveBaccable(); break;	//params setup menu
+				default: sendMainDashboardPageToSlaveBaccable(); break; 		//Quick Actions, Service/Tools, Read Faults
+            }
+            if (dashboard_menu_indent_level == 2 && main_dashboardPageIndex == 14) {
+                if (faultsStateMachine < 3) {
+                    uint32_t faultsTimeout = (faultsEcu == FAULTS_ECU_ABS) ? 5000 : (faultsResponsePending ? 5000 : 2000);
+                    if (currentTime - faultsTimer > faultsTimeout) {
+                        SNIFFER_DEBUG2(0x2507, faultsStateMachine, faultsResponsePending);
+                        faultsEcuEnded(1);
+                    }
+                }
+                if (faultsStateMachine == 4 && (currentTime - faultsTimer > 1000)) {
+                    faultsStateMachine = 0xFF;
+                    dashboard_menu_indent_level = 1;
+                }
             }
             lastDisplayUpdateTime = currentTime;
         }
@@ -1182,8 +1126,8 @@
 					default:
 						//
 				}
- 
-				break;
+
+ 				break;
 			case 2: //2=Bypass
 				if(currentSchizzaforteMap=='B') return 0; //map applied
 				break;
@@ -1215,6 +1159,20 @@
 		return 1; //not correctly applied
 	}
 
+uint8_t isMainMenuItemVisible(uint8_t idx) {
+    switch (idx) {
+        case 7:  return function_dyno_mode_master_enabled;
+        case 8:  return function_esc_tc_customizator_enabled;
+        case 9:  return function_front_brake_forcer_master;
+        case 10: return function_4wd_disabler_enabled;
+        case 11: return HAS_function_enabled;
+        case 12: return (QV_exhaust_flap_function_enabled > 0);
+        case 14: return function_read_faults_enabled;
+        case 15: return function_clear_faults_enabled;
+        default: return 1;
+    }
+}
+
 	//2026.10.30 TEST !!!!!!!!!!!!!! changes entered
 	void sendMainDashboardPageToSlaveBaccable(){
 		uint8_t tmpStrLen=0;
@@ -1226,7 +1184,8 @@
 		// dashboard_main_menu_array: that array is persistent menu label storage, and many
 		// switch cases below only patch a few characters or none at all, so overwriting a
 		// whole row there would permanently corrupt that page's label after the overlay clears
-		if(function_4wd_disabler_enabled && _4wd_disabled > 0) { // 4wd constraint relax change 24/08/2026
+		//if(function_4wd_disabler_enabled && _4wd_disabled > 0) { // 4wd constraint relax change 24/08/2026
+		if(function_4wd_disabler_enabled && _4wd_disabled > 0 && dashboard_menu_indent_level == 0) {
 			if(currentTime - last_4wd_disabled_overlay_time >= 6000) { // 4wd constraint relax change 24/08/2026
 				last_4wd_disabled_overlay_time = currentTime; // 4wd constraint relax change 24/08/2026
 				show_4wd_disabled_overlay = 1; // 4wd constraint relax change 24/08/2026
@@ -1240,35 +1199,36 @@
 				uartTxMsg[0] = BhBusIDparamString; 																		//TEST !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 				uint8_t msg[] = ">>4WD DISABLED<<"; // 4wd constraint relax change 24/08/2026
 				memcpy(&uartTxMsg[1], msg, 16); // 4wd constraint relax change 24/08/2026
-				addToUARTSendQueue(uartTxMsg, UART_BUFFER_SIZE); // 4wd constraint relax change 24/08/2026
+				//addToUARTSendQueue(uartTxMsg, UART_BUFFER_SIZE); // 4wd constraint relax change 24/08/2026
+				addToUARTSendQueue(uartTxMsg, 19);
 				return; // 4wd constraint relax change 24/08/2026
 			} // 4wd constraint relax change 24/08/2026
 		} // 4wd constraint relax change 24/08/2026
 
 		//update records if required
 		switch(main_dashboardPageIndex){
-			case 2: //READ_FAULTS_ENABLED //readFaults 12/08/2026
-				if(function_read_faults_enabled==1 && dashboard_menu_indent_level==1){
+			case 14: //READ_FAULTS_ENABLED //readFaults 12/08/2026
+				if(function_read_faults_enabled==1 && dashboard_menu_indent_level==2){
 					static const char hx[16]={'0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F'};
-					memset(dashboard_main_menu_array[2], ' ', DASHBOARD_MESSAGE_MAX_LENGTH);
+					memset(dashboard_main_menu_array[14], ' ', DASHBOARD_MESSAGE_MAX_LENGTH);
 					switch(faultsStateMachine){
 						case 0: case 1: case 2: // in attesa risposta BODY o ECM //readFaults ECM 10/10/2026
-							dashboard_main_menu_array[2][0]='W';
-							dashboard_main_menu_array[2][1]='A';
-							dashboard_main_menu_array[2][2]='I';
-							dashboard_main_menu_array[2][3]='T';
+							dashboard_main_menu_array[14][0]='W';
+							dashboard_main_menu_array[14][1]='A';
+							dashboard_main_menu_array[14][2]='I';
+							dashboard_main_menu_array[14][3]='T';
 							break;
 						case 3: // lista DTC disponibile
 							if(faultsDTCcount==0){
-								dashboard_main_menu_array[2][0]='N';
-								dashboard_main_menu_array[2][1]='O';
-								dashboard_main_menu_array[2][2]=' ';
-								dashboard_main_menu_array[2][3]='F';
-								dashboard_main_menu_array[2][4]='A';
-								dashboard_main_menu_array[2][5]='U';
-								dashboard_main_menu_array[2][6]='L';
-								dashboard_main_menu_array[2][7]='T';
-								dashboard_main_menu_array[2][8]='S';
+								dashboard_main_menu_array[14][0]='N';
+								dashboard_main_menu_array[14][1]='O';
+								dashboard_main_menu_array[14][2]=' ';
+								dashboard_main_menu_array[14][3]='F';
+								dashboard_main_menu_array[14][4]='A';
+								dashboard_main_menu_array[14][5]='U';
+								dashboard_main_menu_array[14][6]='L';
+								dashboard_main_menu_array[14][7]='T';
+								dashboard_main_menu_array[14][8]='S';
 							}else{
 								uint8_t b0=faultsDTCbytes[faultsDTCsubmenuIndex][0];
 								uint8_t b1=faultsDTCbytes[faultsDTCsubmenuIndex][1];
@@ -1290,15 +1250,15 @@
 								static const char absPrefix[]="ABS  "; //readFaults ABS 10/10/2026
 								const char* prefix=(faultsDTCsubmenuIndex<faultsDTCbodyCount) ? bodyPrefix : ((faultsDTCsubmenuIndex<faultsDTCecmEnd) ? ecmPrefix : absPrefix);
 								uint8_t c=0; // colonna corrente
-								while(prefix[c]){ dashboard_main_menu_array[2][c]=prefix[c]; c++; }
-								dashboard_main_menu_array[2][c++]=dtcLetter[b0>>6];
-								dashboard_main_menu_array[2][c++]=(char)('0'+((b0>>4)&0x3));
-								dashboard_main_menu_array[2][c++]=hx[b0&0xF];
-								dashboard_main_menu_array[2][c++]=hx[b1>>4];
-								dashboard_main_menu_array[2][c++]=hx[b1&0xF];
-								dashboard_main_menu_array[2][c++]='-';
-								dashboard_main_menu_array[2][c++]=hx[b2>>4];
-								dashboard_main_menu_array[2][c++]=hx[b2&0xF];
+								while(prefix[c]){ dashboard_main_menu_array[14][c]=prefix[c]; c++; }
+								dashboard_main_menu_array[14][c++]=dtcLetter[b0>>6];
+								dashboard_main_menu_array[14][c++]=(char)('0'+((b0>>4)&0x3));
+								dashboard_main_menu_array[14][c++]=hx[b0&0xF];
+								dashboard_main_menu_array[14][c++]=hx[b1>>4];
+								dashboard_main_menu_array[14][c++]=hx[b1&0xF];
+								dashboard_main_menu_array[14][c++]='-';
+								dashboard_main_menu_array[14][c++]=hx[b2>>4];
+								dashboard_main_menu_array[14][c++]=hx[b2&0xF];
 								// Contatore dopo uno spazio (colonna 14 con BODY/ECM; la riga ha 18 caratteri): "n/m" per n da 1 a 9 ("9/40" = 4
 								// caratteri), solo "n" da 10 in poi ("10/40" non ci starebbe). m e' il totale dei guasti validi
 								// nella risposta, anche oltre i FAULTS_DTC_MAX della lista: con 40 guasti si scorre da 1/40 a 20
@@ -1307,38 +1267,38 @@
 								uint8_t m=(faultsDTCtotal>99)?99:(uint8_t)faultsDTCtotal;
 								uint8_t pos=(uint8_t)(c+1); //readFaults ECM 10/10/2026
 								if(n<10){
-									dashboard_main_menu_array[2][pos++]=(char)('0'+n);
-									dashboard_main_menu_array[2][pos++]='/';
-									if(m>=10) dashboard_main_menu_array[2][pos++]=(char)('0'+m/10);
-									dashboard_main_menu_array[2][pos]=(char)('0'+m%10);
+									dashboard_main_menu_array[14][pos++]=(char)('0'+n);
+									dashboard_main_menu_array[14][pos++]='/';
+									if(m>=10) dashboard_main_menu_array[14][pos++]=(char)('0'+m/10);
+									dashboard_main_menu_array[14][pos]=(char)('0'+m%10);
 								}else{
-									dashboard_main_menu_array[2][pos++]=(char)('0'+n/10);
-									dashboard_main_menu_array[2][pos]=(char)('0'+n%10);
+									dashboard_main_menu_array[14][pos++]=(char)('0'+n/10);
+									dashboard_main_menu_array[14][pos]=(char)('0'+n%10);
 								}
 							}
 							break;
 						case 4: // TIMEOUT
-							dashboard_main_menu_array[2][0]='T';
-							dashboard_main_menu_array[2][1]='I';
-							dashboard_main_menu_array[2][2]='M';
-							dashboard_main_menu_array[2][3]='E';
-							dashboard_main_menu_array[2][4]='O';
-							dashboard_main_menu_array[2][5]='U';
-							dashboard_main_menu_array[2][6]='T';
+							dashboard_main_menu_array[14][0]='T';
+							dashboard_main_menu_array[14][1]='I';
+							dashboard_main_menu_array[14][2]='M';
+							dashboard_main_menu_array[14][3]='E';
+							dashboard_main_menu_array[14][4]='O';
+							dashboard_main_menu_array[14][5]='U';
+							dashboard_main_menu_array[14][6]='T';
 							break;
 						default:
 							break;
 					}
-				}else if(dashboard_menu_indent_level==0){
+				}else if(dashboard_menu_indent_level==1){
 					//readFaults fix 05/10/2026 - while reading, WAIT / DTC / TIMEOUT are written into this very row of the main
 					//menu: back on the main menu (RES, timeout, end of list) the row kept the last DTC shown instead of the
 					//menu entry. Put the label back whenever the main menu is shown.
 					static const uint8_t readFaultsLabel[]={'R','e','a','d',' ','F','a','u','l','t','s'};
-					memset(dashboard_main_menu_array[2], ' ', DASHBOARD_MESSAGE_MAX_LENGTH);
-					memcpy(dashboard_main_menu_array[2], readFaultsLabel, sizeof(readFaultsLabel));
+					memset(dashboard_main_menu_array[14], ' ', DASHBOARD_MESSAGE_MAX_LENGTH);
+					memcpy(dashboard_main_menu_array[14], readFaultsLabel, sizeof(readFaultsLabel));
 				}
 				break;
-			case 3:
+			case 15:
 				if(function_clear_faults_enabled==1){
 					if(clearFaultsRequest>0){
 						memcpy(dashboard_main_menu_array[main_dashboardPageIndex], "WAIT...     ", 12);
@@ -1349,7 +1309,7 @@
 					}
 				}
 				break;
-			case 4: //immo
+			case 6: //immo
 				if(immobilizerEnabled){
 					dashboard_main_menu_array[main_dashboardPageIndex][14]='N'; //on
 					dashboard_main_menu_array[main_dashboardPageIndex][15]=' ';
@@ -1358,7 +1318,7 @@
 					dashboard_main_menu_array[main_dashboardPageIndex][15]='F';
 				}
 				break;
-			case 5: //dyno
+			case 7: //dyno
 				if(printStopTheCar>0){
 					printStopTheCar--;
 					uint8_t stopTheCarMsg[13]={BhBusIDparamString,'S','T','O','P',' ','T','H','E',' ','C','A','R'};
@@ -1366,9 +1326,9 @@
 					return;
 				}
 				break;
-			case 6: //ESC/TC
+			case 8: //ESC/TC
 				break;
-			case 7: //front brake
+			case 9: //front brake
 				if(printStopTheCar>0){
 					printStopTheCar--;
 					uint8_t stopTheCarMsg[13]={BhBusIDparamString,'S','T','O','P',' ','T','H','E',' ','C','A','R'};
@@ -1497,7 +1457,7 @@
 					}
 				}
 				break;
-			case 8: //4wd
+			case 10: //4wd
 				if(printStopTheCar>0){
 					printStopTheCar--;
 					uint8_t stopTheCarMsg[13]={BhBusIDparamString,'S','T','O','P',' ','T','H','E',' ','C','A','R'};
@@ -1506,9 +1466,9 @@
 				}
 				//nothing to do
 				break;
-			case 15: //Max Hold: update ON/OFF text
-				dashboard_main_menu_array[15][10] = maxHold_enabled ? 'N' : 'F';
-				dashboard_main_menu_array[15][11] = maxHold_enabled ? ' ' : 'F';
+			case 18: //Max Hold: update ON/OFF text
+				dashboard_main_menu_array[18][10] = maxHold_enabled ? 'N' : 'F';
+				dashboard_main_menu_array[18][11] = maxHold_enabled ? ' ' : 'F';
 				break;
 			default:
 				//nothing to do
@@ -1540,6 +1500,7 @@
 		addToUARTSendQueue(uartTxMsg, 19); //  					//TEST2 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 	}
+
 
 	//2026.10.30 TEST !!!!!!!!!!!!!! changes entered
 	void sendSetupDashboardPageToSlaveBaccable(){
@@ -1819,6 +1780,9 @@
 			case 32: //{'O',' ',' ','R','e','v','e','r','s','e',' ','M','u','t','e',' ',' ',' '} //@netzmark MUTE_ON_REVERSE menu
 				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[reverseMuteFunctionEnabled];
 				break;
+			case 33: //{'O',' ',' ','F','u','l','l',' ','C','h','a','r','g','e',' ',' ',' ',' '} //@netzmark fullChargeFunction menu
+				dashboard_setup_menu_array[setup_dashboardPageIndex][0]=checkbox_symbols[fullChargeFunctionEnabled];
+				break;
 			default:
 				break;
 		}
@@ -1919,13 +1883,19 @@
                 strlen(uds_params_array[function_is_diesel_enabled][params_setup_dashboardPageIndex - 1].name) + 1
             );
 
-			uint8_t tmpStrLen=removePatterns(tmpName); //remove special patterns from template
+            uint8_t tmpStrLen=removePatterns(tmpName); //remove special patterns from template
 
-			if(tmpStrLen > (UART_BUFFER_SIZE - 4)) {
-				tmpStrLen = (UART_BUFFER_SIZE - 4);
-			}
+   			if(tmpStrLen > (UART_BUFFER_SIZE - 4)) {
+   				tmpStrLen = (UART_BUFFER_SIZE - 4);
+   				}
 
-			memcpy(&uartTxMsg[4], tmpName, tmpStrLen);
+            // Replace custom line-break '|' with a single space in Params Setup list
+            for (uint8_t i = 0; i < tmpStrLen; i++) {
+            	if (tmpName[i] == '|') {
+            			tmpName[i] = ' ';
+            		}
+            	}
+   			memcpy(&uartTxMsg[4], tmpName, tmpStrLen);
 			//memset(&uartTxMsg[4+tmpStrLen], 0x20, UART_BUFFER_SIZE-4-tmpStrLen); //filling with spaces not needed now,
 																				   //we have buffer wiped at the function begining.
 			break;
@@ -2154,6 +2124,56 @@
 	#endif
 	}
 
+
+//	#if defined(LARGE_DISPLAY)
+//	    if (function_ipc_my23_is_installed) {
+//	        // MY23+ MODE: Replace the custom pipe character '|' with a Carriage Return '\r'
+//	        for (uint8_t i = 0; i < tmpStrLen; i++) {
+//	            if (stringToPrint[i] == '|') {
+//	                stringToPrint[i] = '\r';
+//	            }
+//	        }
+//
+//	        memset(&uartTxMsg, '\0', UART_BUFFER_SIZE);
+//	        uartTxMsg[0] = BhBusIDparamString;
+//	        memcpy(&uartTxMsg[1], stringToPrint, tmpStrLen);
+//	    }
+//	    else {
+//	        // STANDARD LARGE MODE (MY20-MY23): Replace the custom pipe character '|' with a regular space ' '
+//	        for (uint8_t i = 0; i < tmpStrLen; i++) {
+//	            if (stringToPrint[i] == '|') {
+//	                stringToPrint[i] = ' ';
+//	            }
+//	        }
+//
+//	        memset(&uartTxMsg, '\0', UART_BUFFER_SIZE);
+//	        uartTxMsg[0] = BhBusIDparamString;
+//	        memcpy(&uartTxMsg[1], stringToPrint, tmpStrLen);
+//	    }
+//	#else
+//	    // <MY20 MODE (OLD SMALL DISPLAYS): Replace the custom pipe character '|' with a regular space ' '
+//	        for (uint8_t i = 0; i < tmpStrLen; i++) {
+//	            if (stringToPrint[i] == '|') {
+//	                stringToPrint[i] = ' ';
+//	            }
+//	        }
+//
+////	    uint8_t totalLen = strlen(stringToPrint);					//TEST2
+////	    if (totalLen > DASHBOARD_MESSAGE_MAX_LENGTH) {				//TEST2
+////	        totalLen = DASHBOARD_MESSAGE_MAX_LENGTH;				//TEST2
+////	    }															//TEST2
+//
+//	    memset(&uartTxMsg, '\0', UART_BUFFER_SIZE); //TU ZMIANA.:
+//	    uartTxMsg[0] = BhBusIDparamString; //TU ZMIANA.:
+//	    //memcpy(&uartTxMsg[1], stringToPrint, totalLen);
+//	    memcpy(&uartTxMsg[1], stringToPrint, tmpStrLen); //TEST2
+//	#endif
+//
+//	    // @netzmark: Ensure atomic transmission of the exact configuration width.
+//	    // Dynamic packet size 'toSend' introduces UART sync-latency on the Slave side.
+//	    // Total fixed frame length equals: 1 byte Header + Configuration Max Length.
+//	    addToUARTSendQueue(uartTxMsg, (DASHBOARD_MESSAGE_MAX_LENGTH + 1));
+//	}
 	/* @netzmark - END */
 
 
@@ -2223,8 +2243,8 @@
 			case 20: //get byte1 of 41A
 				return (float)last_41A_raw_data[3];		// RAW Byte 3 - @netzmark: IBS behaviour testing reasons
 			    break;
-			case 21: //@netzmark added to read SoC from BCM and later try to overwrite it into the IBS cheating procedure
-			    return (float)batteryStateOfChargeBCM;
+			case 21: //@netzmark added to read SoC from BCM and later use to improved battery charging
+			    return (float)batteryStateOfChargeBCM; // Wyciągasz wartość z tego samego pudełka
 			    break;
 			default:
 				break;
@@ -2358,7 +2378,9 @@
 	}
 	*/
  
-		/* @netzmark: void buildLineWithFormat updated to create multi parameters screens */
+			/* @netzmark: void buildLineWithFormat updated to create multi parameters screens */
+		//@netzmark - to confirm
+	//void buildLineWithFormat(const char* template, float *values, const uint8_t *paramIds, char *result) {
 	void buildLineWithFormat(const char* template, const uint8_t *paramIds, char *result) {
 	    uint8_t i = 0, which = 0;
 	    uint8_t idLeft = paramIds[0];
@@ -2565,7 +2587,8 @@
 		//it seems that stm32F072 supports only writing 2byte words
 		//write parameter
 		//uint8_t paramsNumber=33; //elm327 function 26/08/2026 - was 31 //DNA memory 18/10/2026 - was 32
-		uint8_t paramsNumber=34;  //@netzmark MUTE_ON_REVERSE menu
+		//uint8_t paramsNumber=34;  //@netzmark MUTE_ON_REVERSE menu
+		uint8_t paramsNumber=35;  //@netzmark MUTE_ON_REVERSE menu
 		uint16_t params[40] = {
 		  immobilizerEnabled,
 		  function_smart_disable_start_stop_enabled,
@@ -2600,7 +2623,8 @@
 		  snifferFunctionEnabled,  //slot 31: SNIFFER //sniffer function 24/08/2026
 		  elm327FunctionEnabled,  //slot 32: ELM327 //elm327 function 26/08/2026
 		  dnaMemoryFunctionEnabled,  //slot 33: DNA_MEMORY //DNA memory 18/10/2026
-		  reverseMuteFunctionEnabled //slot 34: //@netzmark MUTE_ON_REVERSE menu
+		  reverseMuteFunctionEnabled, //slot 34: //@netzmark MUTE_ON_REVERSE menu
+		  fullChargeFunctionEnabled   //slot 35: //@netzmark fullChargeFunction menu
 		};
  
 		for (uint8_t i = 0; i < paramsNumber; i++) {
@@ -3084,6 +3108,15 @@
 			case 34: //@netzmark MUTE_ON_REVERSE menu
 				if(tmpParam>1){
 					#if defined(REVERSE_MUTE)
+						return 1;
+					#else
+						return 0;
+					#endif
+				}
+				break;
+			case 35: //@netzmark fullChargeFunction menu
+				if(tmpParam>1){
+					#if defined(FULL_CHARGE)
 						return 1;
 					#else
 						return 0;

@@ -168,30 +168,38 @@ const char *FW_VERSION=_FW_VERSION;
 	uint8_t main_dashboardPageIndex=0;
 	uint8_t dashboard_menu_indent_level=0;
 	uint8_t maxHold_enabled=0; // 0=Max Hold OFF, 1=Max Hold ON (RAM only, resets on power cycle)
-	uint8_t dashboard_main_menu_array_len=16;
+	//uint8_t dashboard_main_menu_array_len=16;
+	uint8_t dashboard_main_menu_array_len=6; // @netzmark: 6 items in main level (0..5) //@netzmark NEW LEVEL menu
 	uint8_t dashboard_main_menu_array[20][DASHBOARD_MESSAGE_MAX_LENGTH]={
-			{},
-			{'S','h','o','w',' ','P','a','r','a','m','e','t','e','r','s',' ',' ',' '},
-			{'R','e','a','d',' ','F','a','u','l','t','s',' ',' ',' ',' ',' ',' ',' '},
-			{'C','l','e','a','r',' ','F','a','u','l','t','s',' ',' ',' ',' ',' ',' '},
-			{'I','m','m','o','b','i','l','i','z','e','r',' ',' ','O','N',' ',' ',' '},
-			{'T','o','g','g','l','e',' ','D','Y','N','O',' ',' ',' ',' ',' ',' ',' '},
-			{'T','o','g','g','l','e',' ','E','S','C','/','T','C',' ',' ',' ',' ',' '},
-			{'F','r','o','n','t',' ','B','r','a','k','e',' ','N','o','r','m','a','l'},
-			{'4','W','D',' ',' ','E','n','a','b','l','e','d',' ',' ',' ',' ',' ',' '},
-			{'M','a','i','n',' ','S','e','t','u','p',' ','M','e','n','u',' ',' ',' '},
-			{'P','a','r','a','m','s',' ','S','e','t','u','p',' ','M','e','n','u',' '},
-			{'E','n','a','b','l','e',' ','H','A','S',' ',' ',' ',' ',' ',' ',' ',' '},
-			{'T','o','g','g','l','e',' ','E','x','h','a','u','s','t',' ',' ',' ',' '}, //exhaust valves DR 11/10/2026 - was "Toggle QV Valve"
-			{'S','a','v','e',' ','L','o','g',' ','t','o',' ','F','i','l','e',' ',' '},
-			{'R','e','s','e','t',' ','S','t','a','t','i','s','t','i','c','s',' ',' '},
-			{'M','a','x',' ','H','o','l','d',' ','O','F','F',' ',' ',' ',' ',' ',' '},
+			{},                                                                        // 0: FW_VERSION
+			{'S','h','o','w',' ','P','a','r','a','m','e','t','e','r','s',' ',' ',' '}, // 1: Show Parameters
+			{'Q','u','i','c','k',' ','A','c','t','i','o','n','s',' ',' ',' ',' ',' '}, // 2: Quick Actions folder				//@netzmark NEW LEVEL menu
+			{'S','e','r','v','i','c','e',' ','/',' ','T','o','o','l','s',' ',' ',' '}, // 3: Service / Tools folder				//@netzmark NEW LEVEL menu
+			{'M','a','i','n',' ','S','e','t','u','p',' ','M','e','n','u',' ',' ',' '}, // 4: Main Setup Menu					//@netzmark NEW LEVEL menu
+			{'P','a','r','a','m','s',' ','S','e','t','u','p',' ','M','e','n','u',' '}, // 5: Params Setup Menu					//@netzmark NEW LEVEL menu
+
+			{'I','m','m','o','b','i','l','i','z','e','r',' ',' ','O','N',' ',' ',' '}, // 6: Quick Actions -> Immo status		//@netzmark NEW LEVEL menu
+			{'T','o','g','g','l','e',' ','D','Y','N','O',' ',' ',' ',' ',' ',' ',' '}, // 7: Quick Actions -> Toggle DYNO		//@netzmark NEW LEVEL menu
+			{'T','o','g','g','l','e',' ','E','S','C','/','T','C',' ',' ',' ',' ',' '}, // 8: Quick Actions -> Toggle ESC/TC		//@netzmark NEW LEVEL menu
+			{'F','r','o','n','t',' ','B','r','a','k','e',' ','N','o','r','m','a','l'}, // 9: Quick Actions -> Front Brake		//@netzmark NEW LEVEL menu
+			{'4','W','D',' ',' ','E','n','a','b','l','e','d',' ',' ',' ',' ',' ',' '}, // 10: Quick Actions -> 4WD				//@netzmark NEW LEVEL menu
+			{'E','n','a','b','l','e',' ','H','A','S',' ',' ',' ',' ',' ',' ',' ',' '}, // 11: Quick Actions -> HAS				//@netzmark NEW LEVEL menu
+			{'T','o','g','g','l','e',' ','E','x','h','a','u','s','t',' ',' ',' ',' '}, // 12: Quick Actions -> Exhaust			//@netzmark NEW LEVEL menu
+			{'<',' ','B','A','C','K',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' '}, // 13: Quick Actions -> Back				//@netzmark NEW LEVEL menu
+
+			{'R','e','a','d',' ','F','a','u','l','t','s',' ',' ',' ',' ',' ',' ',' '}, // 14: Service / Tools -> Read Faults	//@netzmark NEW LEVEL menu
+			{'C','l','e','a','r',' ','F','a','u','l','t','s',' ',' ',' ',' ',' ',' '}, // 15: Service / Tools -> Clear Faults 	//@netzmark NEW LEVEL menu
+			{'S','a','v','e',' ','L','o','g',' ','t','o',' ','F','i','l','e',' ',' '}, // 16: Service / Tools -> Save Log		//@netzmark NEW LEVEL menu
+			{'R','e','s','e','t',' ','S','t','a','t','i','s','t','i','c','s',' ',' '}, // 17: Service / Tools -> Reset Stats	//@netzmark NEW LEVEL menu
+			{'M','a','x',' ','H','o','l','d',' ','O','F','F',' ',' ',' ',' ',' ',' '}, // 18: Service / Tools -> Max Hold		//@netzmark NEW LEVEL menu
+			{'<',' ','B','A','C','K',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' '}, // 19: Service / Tools -> Back			//@netzmark NEW LEVEL menu
 
 	};
 	uint8_t setup_dashboardPageIndex=0;
-	uint8_t total_pages_in_setup_dashboard_menu=33; //elm327 function 26/08/2026 - was 30, ELM327 entry added //DNA memory 18/10/2026 - was 31
-	uint8_t dashboard_setup_menu_array[33][DASHBOARD_MESSAGE_MAX_LENGTH]={ //elm327 function 26/08/2026 - was [30], the array was full //DNA memory 18/10/2026 - was [31]
+	uint8_t total_pages_in_setup_dashboard_menu=34; //elm327 function 26/08/2026 - was 30, ELM327 entry added //DNA memory 18/10/2026 - was 31
+	uint8_t dashboard_setup_menu_array[34][DASHBOARD_MESSAGE_MAX_LENGTH]={ //elm327 function 26/08/2026 - was [30], the array was full //DNA memory 18/10/2026 - was [31]
 																		   //@netzmark MUTE_ON_REVERSE menu added as 33
+																		   //@netzmark FULL CHARGE menu added as 34
 			{'S','A','V','E','&','E','X','I','T',' ',' ',' ',' ',' ',' ',' ',' ',' '},
 			{'O',' ',' ','S','t','a','r','t','&','S','t','o','p',' ',' ',' ',' ',' '},
 			{'L','a','u','n','c','h','T','o','r','q','u','e',' ','1','0','0','N','m'},
@@ -225,6 +233,7 @@ const char *FW_VERSION=_FW_VERSION;
 			{'O',' ',' ','E','L','M','3','2','7',' ',' ',' ',' ',' ',' ',' ',' ',' ',}, //elm327 function 26/08/2026 - last free slot of the array
 			{'O',' ',' ','D','N','A',' ','M','e','m','o','r','y',' ',' ',' ',' ',' ',}, //DNA memory 18/10/2026
 			{'O',' ',' ','R','e','v','e','r','s','e',' ','M','u','t','e',' ',' ',' '},	//@netzmark MUTE_ON_REVERSE menu
+			{'O',' ',' ','F','u','l','l',' ','C','h','a','r','g','e',' ',' ',' ',' '}, //@netzmark fullChargeFunction menu
 
 		};
 
@@ -246,9 +255,11 @@ const char *FW_VERSION=_FW_VERSION;
 	uint8_t dashboardPageIndex=0; //to send message index - it changes when you press cruise control buttons
 	uint32_t last_sent_uds_parameter_request_Time=0; //stores last time we send a uds parameter request
 
-	uint8_t last_41A_raw_data[8]={0};	// stores entire 41A frame data, @netzmark - to cheat IBS
-	volatile uint8_t new_41A_flag=0;	// info that 41A has been refreshed, @netzmark - to cheat IBS
-	uint8_t batteryStateOfChargeBCM=0;  //battery charge % //@netzmark added to read SoC from BCM and later try to overwrite it into the IBS cheating procedure
+	uint8_t last_41A_raw_data[8]={0};	// stores entire 41A frame data, 		@netzmark
+	volatile uint8_t new_41A_flag=0;	// info that 41A has been refreshed,	@netzmark
+	uint8_t last_424_raw_data[8]={0};	// stores entire 41A frame data,		@netzmark
+	volatile uint8_t new_424_flag=0;	// info that 41A has been refreshed,	@netzmark
+	uint8_t batteryStateOfChargeBCM=0;  //battery charge % 						@netzmark added to read SoC from BCM
 
 	uint8_t dieselEngineRegenerationMode=0; //0=None, 1=DPF_REGEN_LO, 2=DPF_REGEN_HI, 3=NSC_DE_NOX_REGEN, 4=NSC_DE_SOX_REGEN, 5=SCR_HEATUP_STRATEGY
 
@@ -453,6 +464,8 @@ const char *FW_VERSION=_FW_VERSION;
 
 	// REVERSE AUDIO MUTE
 	uint8_t reverseMuteFunctionEnabled = 0; //@netzmark MUTE_ON_REVERSE menu
+	// FULL CHARGE
+	uint8_t fullChargeFunctionEnabled = 0; //@netzmark fullChargeFunction menu
 
 #endif
 

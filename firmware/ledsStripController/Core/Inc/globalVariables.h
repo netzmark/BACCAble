@@ -169,7 +169,10 @@
 		extern uint8_t setup_dashboardPageIndex;
 		extern uint8_t total_pages_in_setup_dashboard_menu;
 		//extern uint8_t dashboard_setup_menu_array[32][DASHBOARD_MESSAGE_MAX_LENGTH]; //elm327 function 26/08/2026 - was [30] //DNA memory 18/10/2026 - was [31]
-		extern uint8_t dashboard_setup_menu_array[33][DASHBOARD_MESSAGE_MAX_LENGTH];   //@netzmark MUTE_ON_REVERSE menu
+		//extern uint8_t dashboard_setup_menu_array[33][DASHBOARD_MESSAGE_MAX_LENGTH]; //@netzmark MUTE_ON_REVERSE menu
+		extern uint8_t dashboard_setup_menu_array[34][DASHBOARD_MESSAGE_MAX_LENGTH];   //@netzmark fullChargeFunction menu
+		extern uint8_t isMainMenuItemVisible(uint8_t idx);							   //@netzmark NEW LEVEL menu
+
 
 		//extern uint8_t params_setup_dashboardPageIndex;
 		//extern uint8_t shownParamsArray[240];
@@ -196,9 +199,11 @@
 		extern uint8_t dashboardPageIndex; //to send message index - it changes when you press cruise control buttons
 		extern uint32_t last_sent_uds_parameter_request_Time; //stores last time we send a uds parameter request
 
-		extern uint8_t last_41A_raw_data[8];	// stores entire 41A frame data, @netzmark - to cheat IBS
-		extern volatile uint8_t new_41A_flag;	// info that 41A has been refreshed, @netzmark - to cheat IBS
-		extern uint8_t batteryStateOfChargeBCM;	//battery charge % //@netzmark added to read SoC from BCM and later try to overwrite it into the IBS cheating procedure
+		extern uint8_t last_41A_raw_data[8];	// stores entire 41A frame data, 		@netzmark
+		extern volatile uint8_t new_41A_flag;	// info that 41A has been refreshed, 	@netzmark
+		extern uint8_t last_424_raw_data[8];	// stores entire 41A frame data,		@netzmark
+		extern volatile uint8_t new_424_flag;	// info that 41A has been refreshed,	@netzmark
+		extern uint8_t batteryStateOfChargeBCM;	//battery charge % 						@netzmark added to read SoC from BCM
 
 		extern uint8_t dieselEngineRegenerationMode; //0=None, 1=DPF_REGEN_LO, 2=DPF_REGEN_HI, 3=NSC_DE_NOX_REGEN, 4=NSC_DE_SOX_REGEN, 5=SCR_HEATUP_STRATEGY
 
@@ -408,6 +413,9 @@
 
 		// REVERSE AUDIO MUTE
 		extern uint8_t reverseMuteFunctionEnabled; //@netzmark MUTE_ON_REVERSE menu
+		// FULL CHARGE
+		extern uint8_t fullChargeFunctionEnabled; //@netzmark fullChargeFunction menu
+
 
 	#endif
 

@@ -51,14 +51,25 @@ void processingMessage0x000000FC(){
 			startAndStopEnabled=1; //if motor off, re-enable start&stop logic
 			requestToDisableStartAndStop=0; //re set request trigger
 
+//			if(_4wd_disabled>0){
+//				//disable 4dw function
+//				_4wd_disabled=0; //disable 4dw function
+//				dashboard_main_menu_array[main_dashboardPageIndex][4]=' '; //enabled
+//				dashboard_main_menu_array[main_dashboardPageIndex][5]='E';
+//				dashboard_main_menu_array[main_dashboardPageIndex][6]='n';
+//				commandsMenuEnabled=1;//enable menu commands
+//			}
+
 			if(_4wd_disabled>0){
 				//disable 4dw function
 				_4wd_disabled=0; //disable 4dw function
-				dashboard_main_menu_array[main_dashboardPageIndex][4]=' '; //enabled
-				dashboard_main_menu_array[main_dashboardPageIndex][5]='E';
-				dashboard_main_menu_array[main_dashboardPageIndex][6]='n';
+				//4wd label fix - index 11 in @netzmark menu (case 11 in processingMessage0x000002FA.c)
+				dashboard_main_menu_array[11][4]=' '; //enabled
+				dashboard_main_menu_array[11][5]='E';
+				dashboard_main_menu_array[11][6]='n';
 				commandsMenuEnabled=1;//enable menu commands
 			}
+
 
 			if(baccableDashboardMenuVisible==1){
 				if(shutdownDashboardMenuRequestTime==0) shutdownDashboardMenuRequestTime=currentTime; //save time. we will shut it off after one minute

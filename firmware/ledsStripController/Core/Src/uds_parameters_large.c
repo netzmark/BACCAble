@@ -19,8 +19,8 @@
 	uint8_t params_setup_dashboardPageIndex=0;
 	uint8_t total_pages_in_params_setup_dashboard_menu=0;
 
-	uint8_t total_pages_in_dashboard_menu_gasoline=59;
-	uint8_t total_pages_in_dashboard_menu_diesel=58;
+	uint8_t total_pages_in_dashboard_menu_gasoline=32;
+	uint8_t total_pages_in_dashboard_menu_diesel=59;
 	uint8_t currentParamElementSelection=0;
 
 
@@ -95,9 +95,14 @@
 	    { 250, {30, 42, 23, 22}},	// Group Temp: oil, water, inlet, outlet
 	    { 249, {30, 42, 33, 200}},	// Group Temp: oil, water, gear
 	    { 248, {28, 89, 31, 200}},	// Group Temp: oil quantity(L), oil level(mm), oil quality
-		{ 247, {35, 95, 34, 200}},	// Group VBAT-UDS, SoC-UDS-ECM,  SoC-UDS-BCM
-		{ 246, {35, 3, 21, 200}},	// Group VBAT-UDS, SoC-native-ECM,  SoC-native-BCM
-		{ 245, {35, 34, 96, 200}},	// Group VBAT-UDS, SoC-UDS-BCM, IBS-temperature
+		{ 247, {35, 34, 96, 200}},	// Group VBAT-UDS, SoC-UDS-BCM, IBS-temperature
+//		{ 246, {35, 95, 34, 200}},	// Group VBAT-UDS, SoC-UDS-ECM,  SoC-UDS-BCM
+//		{ 245, {35, 3, 21, 200}},	// Group VBAT-UDS, SoC-native-ECM,  SoC-native-BCM
+//		{ 244, {35, 95, 34, 200}},	// Group VBAT-UDS, SoC-UDS-ECM,  SoC-UDS-BCM
+//		{ 243, {35, 3, 21, 200}},	// Group VBAT-UDS, SoC-native-ECM,  SoC-native-BCM
+		{ 242, {1, 2, 25, 200}},	// Group PWR and Torque and Boost pressure
+		{ 241, {35, 200, 200, 200}}, // Full charge locked and VBAT-UDS (temporary functionality for temporary switch off)
+		{ 240, {45, 46, 47, 48}},	// Group Knock retards
 //	    { 202, {30, 42, 23, 200}}, 			// Sample of three parameters screen declaration, 200 means slot is not used
 //	    { 202, {30, 42, 23, UDS_STOP_ID}}, 	// Sample of three parameters screen declaration, UDS_STOP_ID means slot is not used
 //	    { 201, {x,  y, v, z}}, 				// Starting address
@@ -108,47 +113,52 @@
 
 	const	uds_params_couple_element uds_params_array[2][60]={
 				{ 	//Gasoline
-					{.name="Power: $3.1fHp, $3.0fNm",					.udsParamId={1,		2		}}, //param couple: PWR and Torque
-					{.name="Oil: $3.0f""\xB0""C, Water: $3.0f""\xB0""C",.udsParamId={5,		42		}}, //param couple: OIL temp. and Water Temp.
+//					{.name="Power: $3.1fHp, $3.0fNm",					.udsParamId={1,		2		}}, //param couple: PWR and Torque
+					{.name="Pwr: $3.1fHp,$3.0fNm,$2.1fbar",				.udsParamId={242,	242		}}, //param couple: PWR and Torque
+//					{.name="Oil: $3.0f""\xB0""C, Water: $3.0f""\xB0""C",.udsParamId={5,		42		}}, //param couple: OIL temp. and Water Temp.
 					{.name="Oil: $1.2fbar, Temp: $3.0f""\xB0""C",		.udsParamId={0,		5		}}, //param couple: OIL pressure and Oil Temp.d
-					{.name="Oil: $1.2fL, Quality: $3.0f%",				.udsParamId={28,	31		}}, //param couple: OIL quantity(L) and Oil Quality
-					{.name="Oil: $2.0fmm, Quality: $3.0f%",				.udsParamId={89,	31		}}, //param couple: OIL level(mm) and Oil Quality
-					{.name="Oil: $1.2fL, Level: $2.0fmm",				.udsParamId={28,	89		}}, //param couple: OIL quantity(L) and Oil level(mm)
-					{.name="Oil:  $1.2fL,  $2.0fmm, $3.0f%",			.udsParamId={248,	248		}}, // @netzmark virtual group: OIL quantity(L) and Oil level(mm) and Oil Quality
-					{.name="Battery: $3.0f%, $4.1fA",					.udsParamId={34,	4		}}, //param couple: BAT State Of Charge and current
-					{.name="Battery: $2.1fV, $4.1fA",					.udsParamId={35,	4		}}, //param couple: BAT voltage and current
-					{.name="Battery: $2.1fV, SoC: $3.0f%",				.udsParamId={35,	34		}}, // @netzmark: param couple: BAT voltage and State Of Charge
-					{.name="IC In/Out: $3.0f/$3.0f""\xB0""C",			.udsParamId={23,	22		}}, // @netzmark: param couple: Intercooler input/output  air temperature
-					{.name="Pressure: $2.1fbar, EGT: $3.0f""\xB0""C",	.udsParamId={24,	40		}}, // @netzmark: Boost Absolute Pressure + Exaust gas temperature
-					{.name="Exhaust/Cat: $3.0f/$3.0f""\xB0""C",			.udsParamId={40,	41		}}, // @netzmark: param couple: Exhaust/Cat temperature
-					{.name="Misfires:$3.0f,    M/A:$3.0f""\xB0""C",  	.udsParamId={90,	32		}}, // @netzmark: param couple: Total misfire C1-C4 (gasoline) and M/A temp
-					{.name="Misfires total:$3.0f",						.udsParamId={90,	90		}}, // @netzmark virtual group: Total misfire C1-C4 (gasoline)
+//					{.name="Oil: $1.2fL, Quality: $3.0f%",				.udsParamId={28,	31		}}, //param couple: OIL quantity(L) and Oil Quality
+//					{.name="Oil: $2.0fmm, Quality: $3.0f%",				.udsParamId={89,	31		}}, //param couple: OIL level(mm) and Oil Quality
+//					{.name="Oil: $1.2fL, Level: $2.0fmm",				.udsParamId={28,	89		}}, //param couple: OIL quantity(L) and Oil level(mm)
+					{.name="Oil: $1.2fL, $2.0fmm, $3.0f%",				.udsParamId={248,	248		}}, // @netzmark virtual group: OIL quantity(L) and Oil level(mm) and Oil Quality
+//					{.name="Battery: $3.0f%, $4.1fA",					.udsParamId={34,	4		}}, //param couple: BAT State Of Charge BCM and current
+//					{.name="Battery: $2.1fV, $4.1fA",					.udsParamId={35,	4		}}, //param couple: BAT voltage and current
+					{.name="Battery: $2.1fV,|SoC: $3.0f%",				.udsParamId={35,	34		}}, // @netzmark: param couple: BAT voltage and State Of Charge BCM
+					{.name="Bat: $2.1fV,|$3.0f%, $3.1f""\xB0""C",		.udsParamId={247,   247		}}, // @netzmark: Group VBAT-UDS, SoC-UDS-BCM, IBS-temperature
+					{.name="Full Charge OFF:   |$2.1fV",				.udsParamId={241,   241		}}, // @netzmark: Full charge locked and VBAT-UDS
+//					{.name="+$2.1fV, ECM:$3.0f%, BCM:$3.0f%",			.udsParamId={246,   246		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-UDS-ECM, SoC-UDS-BCM"
+//					{.name="+$2.1fV, 41A:$3.0f%, 424:$3.0f%",			.udsParamId={245,   245		}}, // @netzmark: TO TEST ONLY "Group VBAT-UDS, SoC-native-ECM,  SoC-native-BCM",
+//					{.name="_$2.1fV, ECM:$3.0f%, BCM:$3.0f%",			.udsParamId={244,   244		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-UDS-ECM, SoC-UDS-BCM"
+//					{.name="_$2.1fV, 41A:$3.0f%, 424:$3.0f%",			.udsParamId={243,   243		}}, // @netzmark: TO TEST ONLY "Group VBAT-UDS, SoC-native-ECM,  SoC-native-BCM",
+//					{.name="IC In/Out: $3.0f/$3.0f""\xB0""C",			.udsParamId={23,	22		}}, // @netzmark: param couple: Intercooler input/output  air temperature
+//					{.name="Pressure: $2.1fbar, EGT: $3.0f""\xB0""C",	.udsParamId={24,	40		}}, // @netzmark: Boost Absolute Pressure + Exaust gas temperature
+					{.name="EGT/CAT:|$3.0f/$3.0f""\xB0""C",				.udsParamId={40,	41		}}, // @netzmark: param couple: Exhaust/Cat temperature
+					{.name="Misfires:$3.0f,   |M/A:$3.0f""\xB0""C",  	.udsParamId={90,	32		}}, // @netzmark: param couple: Total misfire C1-C4 (gasoline) and M/A temp
+//					{.name="Misfires total:$3.0f",						.udsParamId={90,	90		}}, // @netzmark virtual group: Total misfire C1-C4 (gasoline)
 					{.name="Misfires:|$2.0f; $2.0f; $2.0f; $2.0f;",		.udsParamId={255,   255		}}, // @netzmark: Misfires 1+2+3+4
-					{.name="$3.0f, $3.0f, $3.0f%, $2.1fV",				.udsParamId={254,   254		}}, // @netzmark: TO TEST ONLY "41A-byte2, 41A-byte3, SoC-UDS, VBAT-UDS"
-					{.name="$3.0f, $3.0f, $3.0f%, $3.0f%",				.udsParamId={253,   253		}}, // @netzmark: TO TEST ONLY "41A-byte2, 41A-byte3, SoC-native, SoC-UDS"
-					{.name="CheatON:  $2.2fV, $2.0f%, $2.0f%",			.udsParamId={252,   252		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-native, SoC-UDS"
-					{.name="CheatOFF: $2.2fV, $2.0f%, $2.0f%",			.udsParamId={251,   251		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-native, SoC-UDS"
-					{.name="_$2.1fV, ECM:$3.0f%, BCM:$3.0f%",			.udsParamId={247,   247		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-UDS-ECM, SoC-UDS-BCM"
-					{.name="_$2.1fV, 41A:$3.0f%, 424:$3.0f%",			.udsParamId={246,   246		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-native-BCM",
-					{.name="Bat: $2.1fV, $3.0f%, $3.1f""\xB0""C",		.udsParamId={245,   245		}}, // @netzmark: Group VBAT-UDS, SoC-UDS-BCM, IBS-temperature
-					{.name="O:$2.0fC W:$2.0fC In:$2.0fC Out:$2.0fC",	.udsParamId={250,   250		}}, // @netzmark virtual group: "temperatures: oil, water, inlet, outlet"
-					{.name="Oil:$3.0fC Water:$3.0fC AT:$3.0fC",         .udsParamId={249,   249		}}, // @netzmark virtual group: "temperatures: oil, water, gear"
-					{.name="Battery SoC: $3.0f%",						.udsParamId={34,	34		}}, //Battery State Of Charge
-					{.name="Battery current: $4.1fA",					.udsParamId={4,		4		}}, //Battery Current
-					{.name="Battery voltage: $2.1fV",					.udsParamId={35,	35		}}, //Battery Voltage
+					{.name="KR: $1.1f""\xB0 ""$1.1f""\xB0|""$1.1f""\xB0 ""$1.1f""\xB0",		.udsParamId={240,   240		}}, // @netzmark: Knock retards 1+2+3+4
+//					{.name="$3.0f, $3.0f, $3.0f%, $2.1fV",				.udsParamId={254,   254		}}, // @netzmark: TO TEST ONLY "41A-byte2, 41A-byte3, SoC-UDS, VBAT-UDS"
+//					{.name="$3.0f, $3.0f, $3.0f%, $3.0f%",				.udsParamId={253,   253		}}, // @netzmark: TO TEST ONLY "41A-byte2, 41A-byte3, SoC-native, SoC-UDS"
+//					{.name="CheatON:  $2.2fV, $2.0f%, $2.0f%",			.udsParamId={252,   252		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-native, SoC-UDS"
+//					{.name="CheatOFF: $2.2fV, $2.0f%, $2.0f%",			.udsParamId={251,   251		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-native, SoC-UDS"
+					{.name="O:$2.0fC W:$2.0fC|In:$2.0fC Out:$2.0fC",	.udsParamId={250,   250		}}, // @netzmark virtual group: "temperatures: oil, water, inlet, outlet"
+					{.name="Oil:$3.0fC Water:$3.0fC|AT:$3.0fC",         .udsParamId={249,   249		}}, // @netzmark virtual group: "temperatures: oil, water, A/T gear"
+//					{.name="Battery SoC: $3.0f%",						.udsParamId={95,	95		}}, //Battery State Of Charge BCM
+//					{.name="Battery current: $4.1fA",					.udsParamId={4,		4		}}, //Battery Current
+//					{.name="Battery voltage: $2.1fV",					.udsParamId={35,	35		}}, //Battery Voltage
 					{.name="Turbo sensor volt.: $2.2fV",				.udsParamId={26,	26		}}, //Turbo Sensor Voltage
-					{.name="Catalyst temperature: $3.0f""\xB0""C",		.udsParamId={41,	41		}}, //catalytic converter temperature sensor
-					{.name="EGT temperatue: $3.0f""\xB0""C",			.udsParamId={40,	40		}}, //Exaust gas temperature
-					{.name="IC In temperature: $3.0f""\xB0""C",			.udsParamId={23,	23		}}, //Intercooler input  air temperature
-					{.name="IC Out temperature: $3.0f""\xB0""C",		.udsParamId={22,	22		}}, //Intercooler output air temperature
-					{.name="M/A oil temperature: $3.0f""\xB0""C",		.udsParamId={32,	32		}}, //Multiair Module Oil Temperature
-					{.name="A/T temperature: $3.0f""\xB0""C",			.udsParamId={33,	33		}}, //Gearbox Temperature
-					{.name="Water temperature: $3.0f""\xB0""C",			.udsParamId={42,	42		}}, //water temperature
-					{.name="Oil temperature: $3.0f""\xB0""C",			.udsParamId={30,	30		}}, //Oil Temperature
-					{.name="Oil quantity: $1.2fL",						.udsParamId={28,	28		}}, //Oil Quantity
-					{.name="Oil level: $2.1fmm",						.udsParamId={89,	89		}}, // @netzmark: Oil level
-					{.name="Oil quality: $3.0f%",						.udsParamId={31,	31		}}, //Oil Quality
-					{.name="Oil pressure: $1.2fbar",					.udsParamId={29,	29		}}, //Oil Pressure
+					{.name="Catalyst temperature:|$3.0f""\xB0""C",		.udsParamId={41,	41		}}, //catalytic converter temperature sensor
+//					{.name="EGT temperatue: $3.0f""\xB0""C",			.udsParamId={40,	40		}}, //Exaust gas temperature
+//					{.name="IC In temperature: $3.0f""\xB0""C",			.udsParamId={23,	23		}}, //Intercooler input  air temperature
+//					{.name="IC Out temperature: $3.0f""\xB0""C",		.udsParamId={22,	22		}}, //Intercooler output air temperature
+					{.name="M/A oil temperature:|$3.0f""\xB0""C",		.udsParamId={32,	32		}}, //Multiair Module Oil Temperature
+//					{.name="A/T temperature: $3.0f""\xB0""C",			.udsParamId={33,	33		}}, //Gearbox Temperature
+//					{.name="Water temperature: $3.0f""\xB0""C",			.udsParamId={42,	42		}}, //water temperature
+//					{.name="Oil temperature: $3.0f""\xB0""C",			.udsParamId={30,	30		}}, //Oil Temperature
+//					{.name="Oil quantity: $1.2fL",						.udsParamId={28,	28		}}, //Oil Quantity
+//					{.name="Oil level: $2.1fmm",						.udsParamId={89,	89		}}, // @netzmark: Oil level
+//					{.name="Oil quality: $3.0f%",						.udsParamId={31,	31		}}, //Oil Quality
+//					{.name="Oil pressure: $1.2fbar",					.udsParamId={29,	29		}}, //Oil Pressure
 					{.name="A/C pressure: $2.2fbar",					.udsParamId={36,	36		}}, //Air Conditioner Pressure
 					{.name="RAIL pressure: $4.0fbar",					.udsParamId={83,	83		}}, //NEW: Rail pressure
 					{.name="Boost pressure: $2.1fbar",					.udsParamId={25,	25		}}, //Boost Pressure calculated from Absolute pressure
@@ -166,7 +176,7 @@
 					{.name="Pedal Map: $enum",							.udsParamId={17,	17		}}, //selected Pedal Map
 					{.name="BrakePedal: $3.0f%",						.udsParamId={18,	18		}}, //Brake pedal press percentage (0x107) //brake in show params 10/10/2026
 					{.name="RAM: $5.0fB",								.udsParamId={16,	16		}}, //Free RAM
-					{.name="IBS temp: 19:$3.0fC, 21:$3.0fC",			.udsParamId={96,	97		}}, //IBS to test
+//					{.name="IBS temp: 19:$3.0fC, 21:$3.0fC",			.udsParamId={96,	97		}}, //IBS to test
 //					{.name="Engine power: $3.1fHp",						.udsParamId={1,		1		}}, //Power
 //					{.name="Engine torque: $3.0fNm",					.udsParamId={2,		2		}}, //Torque
 //					{.name="Oil: $1.1fbar, Water: $3.0f""\xB0""C",		.udsParamId={0,		42		}}, //param couple: OIL pressure and Water Temp.
@@ -195,6 +205,7 @@
 						{.name="Battery: $3.0f%, $3.1fA",					.udsParamId={3,		4		}}, //param couple: BAT State Of Charge and current
 						{.name="Battery: $2.1fV, $3.1fA",					.udsParamId={62,	4		}}, //param couple: BAT voltage and current
 						{.name="Battery: $2.1fV, SoC: $3.0f%",				.udsParamId={62,	3		}}, //NEW param couple: BAT voltage and State Of Charge
+						{.name="Full Charge: OFF|Bat: $2.1fV",				.udsParamId={241,   241		}}, // @netzmark: Full charge locked and VBAT-UDS
 						{.name="DPF clogging: $3.0f% $3.0f""\xB0""C",		.udsParamId={55,	56		}}, //param couple: DPF clogging percentage and temperature
 						{.name="Regen status $3.0f% $3.0f""\xB0""C",		.udsParamId={57,	56		}}, //param couple: DPF regeneration progress percentage and temperature
 						{.name="Engine power: $3.1fHp",						.udsParamId={1,		1		}}, //Power
@@ -268,7 +279,7 @@
 		{.reqId=0x10,		.reqLen=4,  .reqData=SWAP_UINT32(0x00000000),	.replyId=0x000004B2,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,  	.replyScale=0.1,			.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'b','a','r',}					}, //0		oil pressure
 		{.reqId=0x11,	    .reqLen=4,	.reqData=SWAP_UINT32(0x00000000),   .replyId=0x000000FB,	.replyLen=2,	.replyOffset=0,	.replyValOffset=-500,	.replyScale=0.000142378,	.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'C','V',}						}, //1		power
 		{.reqId=0x12,	    .reqLen=4,	.reqData=SWAP_UINT32(0x00000000),   .replyId=0x000000FB,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,		.replyScale=1,				.replyScaleOffset=-500,	.replyDecimalDigits=0,	.replyMeasurementUnit={'N','m',}						}, //2		torque
-		{.reqId=0x13,		.reqLen=4,  .reqData=SWAP_UINT32(0x00000000),	.replyId=0x0000041A,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,  	.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'%',}							}, //3		Battery percentage
+		{.reqId=0x13,		.reqLen=4,  .reqData=SWAP_UINT32(0x00000000),	.replyId=0x0000041A,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,  	.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'%',}							}, //3		Battery percentage ECM
 		{.reqId=0x14,		.reqLen=4,  .reqData=SWAP_UINT32(0x00000000),	.replyId=0x0000041A,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,		.replyScale=0.1,			.replyScaleOffset=-250,	.replyDecimalDigits=2,	.replyMeasurementUnit={'A',}							}, //4		battery current
 		{.reqId=0x15,		.reqLen=4,  .reqData=SWAP_UINT32(0x00000000),	.replyId=0x000004B2,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,  	.replyScale=1,				.replyScaleOffset=-40,	.replyDecimalDigits=0,	.replyMeasurementUnit={0xB0,'C',}						}, //5		oil temperature
 
@@ -287,7 +298,7 @@
 		{.reqId=0x23,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={'%', }							}, //18		Brake Pedal Press (do not use because it resides on C2, and not available on C1. if required reuse this record for something else)
 		{.reqId=0x24,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={'B', }							}, //19		byte2 of 41A
 		{.reqId=0x25,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000000,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0,	.replyMeasurementUnit={'B', }							}, //20		byte3 of 41A
-		{.reqId=0x26,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000424,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0, .replyMeasurementUnit={'%',	} 							}, //21 SoC from BCM (0x424)																																																																						}, //21
+		{.reqId=0x26,		.reqLen=4,	.reqData=SWAP_UINT32(0x00000000),	.replyId=0x00000424,	.replyLen=2,	.replyOffset=0, .replyValOffset=0,		.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=0, 	.replyMeasurementUnit={'%',	} 							}, //21 	SoC from BCM (0x424)																																																																						}, //21
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x03221935),   .replyId=0x18DAF110,    .replyLen=1,    .replyOffset=0, .replyValOffset=-40,    .replyScale=1,              .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={0xB0,'C', }						}, //22		intercooler air out (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x03223A58),   .replyId=0x18DAF110,    .replyLen=1,    .replyOffset=0, .replyValOffset=-40,    .replyScale=1,              .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={0xB0,'C', }						}, //23		intercooler air in (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x0322195A),   .replyId=0x18DAF110,    .replyLen=2,    .replyOffset=0, .replyValOffset=-1,     .replyScale=0.001,          .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={'B','A','R'}						}, //24		boost absolute pressure (gasoline)
@@ -300,7 +311,7 @@
 		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03223813),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,  	.replyScale=0.0015259022,	.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'%',}							}, //31		oil quality (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x0322198E),   .replyId=0x18DAF110,    .replyLen=2,    .replyOffset=0, .replyValOffset=0,    	.replyScale=0.0625,         .replyScaleOffset=-40,  .replyDecimalDigits=2,  .replyMeasurementUnit={0xB0,'C',}						}, //32		multiair module oil temperature (gasoline)
 		{.reqId=0x18DA18F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x032204FE),   .replyId=0x18DAF118,    .replyLen=1,    .replyOffset=0, .replyValOffset=-40,    .replyScale=1,              .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={0xB0,'C'}						}, //33		gearbox temperature
-		{.reqId=0x18DA40F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03221005),	.replyId=0x18DAF140,	.replyLen=2,	.replyOffset=1,	.replyValOffset=0,  	.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'%',}							}, //34		battery percentage (gasoline)
+		{.reqId=0x18DA40F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03221005),	.replyId=0x18DAF140,	.replyLen=2,	.replyOffset=1,	.replyValOffset=0,  	.replyScale=1,				.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'%',}							}, //34		battery percentage BCM (gasoline)
 		{.reqId=0x18DA40F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03221004),   .replyId=0x18DAF140,    .replyLen=1,    .replyOffset=0, .replyValOffset=0,      .replyScale=0.1,            .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={'V',}							}, //35		battery voltage (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x0322192F),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,		.replyScale=0.01,			.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'b','a','r',}					}, //36		air conditioner pressure (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03221009),   .replyId=0x18DAF110,    .replyLen=2,    .replyOffset=0, .replyValOffset=0,      .replyScale=0.25,           .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={'m',}                            }, //37		time since engine ON (gasoline)
