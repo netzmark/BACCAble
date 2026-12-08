@@ -19,7 +19,7 @@
 	uint8_t params_setup_dashboardPageIndex=0;
 	uint8_t total_pages_in_params_setup_dashboard_menu=0;
 
-	uint8_t total_pages_in_dashboard_menu_gasoline=32;
+	uint8_t total_pages_in_dashboard_menu_gasoline=33;
 	uint8_t total_pages_in_dashboard_menu_diesel=59;
 	uint8_t currentParamElementSelection=0;
 
@@ -103,6 +103,9 @@
 		{ 242, {1, 2, 25, 200}},	// Group PWR and Torque and Boost pressure
 		{ 241, {35, 200, 200, 200}}, // Full charge locked and VBAT-UDS (temporary functionality for temporary switch off)
 		{ 240, {45, 46, 47, 48}},	// Group Knock retards
+		{ 239, {42, 36, 200, 200}}, // @netzmark: FanBoost1 test: Water temp (42) + A/C pressure (36)
+		{ 238, {42, 36, 200, 200}}, // @netzmark: FanBoost2 test: Water temp (42) + A/C pressure (36)
+		{ 237, {42, 36, 200, 200}}, // @netzmark: FanBoost OFF test: Water temp (42) + A/C pressure (36)
 //	    { 202, {30, 42, 23, 200}}, 			// Sample of three parameters screen declaration, 200 means slot is not used
 //	    { 202, {30, 42, 23, UDS_STOP_ID}}, 	// Sample of three parameters screen declaration, UDS_STOP_ID means slot is not used
 //	    { 201, {x,  y, v, z}}, 				// Starting address
@@ -126,6 +129,9 @@
 					{.name="Battery: $2.1fV,|SoC: $3.0f%",				.udsParamId={35,	34		}}, // @netzmark: param couple: BAT voltage and State Of Charge BCM
 					{.name="Bat: $2.1fV,|$3.0f%, $3.1f""\xB0""C",		.udsParamId={247,   247		}}, // @netzmark: Group VBAT-UDS, SoC-UDS-BCM, IBS-temperature
 					{.name="Full Charge OFF:   |$2.1fV",				.udsParamId={241,   241		}}, // @netzmark: Full charge locked and VBAT-UDS
+//					{.name="FanBoost OFF:|$3.0f""\xB0""C, $2.2fbar", 	.udsParamId={237, 	237 	}}, // @netzmark: FanBoost test screen
+//					{.name="FanBoost1 ON:|$3.0f""\xB0""C, $2.2fbar", 	.udsParamId={239, 	239 	}}, // @netzmark: FanBoost test screen
+//					{.name="FanBoost2 ON:|$3.0f""\xB0""C, $2.2fbar", 	.udsParamId={238, 	238 	}}, // @netzmark: FanBoost test screen
 //					{.name="+$2.1fV, ECM:$3.0f%, BCM:$3.0f%",			.udsParamId={246,   246		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-UDS-ECM, SoC-UDS-BCM"
 //					{.name="+$2.1fV, 41A:$3.0f%, 424:$3.0f%",			.udsParamId={245,   245		}}, // @netzmark: TO TEST ONLY "Group VBAT-UDS, SoC-native-ECM,  SoC-native-BCM",
 //					{.name="_$2.1fV, ECM:$3.0f%, BCM:$3.0f%",			.udsParamId={244,   244		}}, // @netzmark: TO TEST ONLY "VBAT-UDS, SoC-UDS-ECM, SoC-UDS-BCM"
@@ -176,7 +182,7 @@
 					{.name="Pedal Map: $enum",							.udsParamId={17,	17		}}, //selected Pedal Map
 					{.name="BrakePedal: $3.0f%",						.udsParamId={18,	18		}}, //Brake pedal press percentage (0x107) //brake in show params 10/10/2026
 					{.name="RAM: $5.0fB",								.udsParamId={16,	16		}}, //Free RAM
-//					{.name="IBS temp: 19:$3.0fC, 21:$3.0fC",			.udsParamId={96,	97		}}, //IBS to test
+					{.name="IBS temp: 19:$3.0fC, 21:$3.0fC",			.udsParamId={96,	97		}}, //IBS to test
 //					{.name="Engine power: $3.1fHp",						.udsParamId={1,		1		}}, //Power
 //					{.name="Engine torque: $3.0fNm",					.udsParamId={2,		2		}}, //Torque
 //					{.name="Oil: $1.1fbar, Water: $3.0f""\xB0""C",		.udsParamId={0,		42		}}, //param couple: OIL pressure and Water Temp.
@@ -315,7 +321,7 @@
 		{.reqId=0x18DA40F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03221004),   .replyId=0x18DAF140,    .replyLen=1,    .replyOffset=0, .replyValOffset=0,      .replyScale=0.1,            .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={'V',}							}, //35		battery voltage (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x0322192F),	.replyId=0x18DAF110,	.replyLen=2,	.replyOffset=0,	.replyValOffset=0,		.replyScale=0.01,			.replyScaleOffset=0,	.replyDecimalDigits=1,	.replyMeasurementUnit={'b','a','r',}					}, //36		air conditioner pressure (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03221009),   .replyId=0x18DAF110,    .replyLen=2,    .replyOffset=0, .replyValOffset=0,      .replyScale=0.25,           .replyScaleOffset=0,    .replyDecimalDigits=1,  .replyMeasurementUnit={'m',}                            }, //37		time since engine ON (gasoline)
-		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03222006),   .replyId=0xDA18F110,    .replyLen=2,    .replyOffset=0, .replyValOffset=0,      .replyScale=0.01,           .replyScaleOffset=0,    .replyDecimalDigits=2,  .replyMeasurementUnit={'s',}							}, //38		time spent in engine overspeed (gasoline)
+		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03222006),   .replyId=0x18DAF110,    .replyLen=2,    .replyOffset=0, .replyValOffset=0,      .replyScale=0.01,           .replyScaleOffset=0,    .replyDecimalDigits=2,  .replyMeasurementUnit={'s',}							}, //38		time spent in engine overspeed (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,	.reqData=SWAP_UINT32(0x03222004),   .replyId=0x18DAF110,    .replyLen=1,    .replyOffset=0, .replyValOffset=0,      .replyScale=1,              .replyScaleOffset=0,    .replyDecimalDigits=0,  .replyMeasurementUnit={' ',}							}, //39		engine overspeed number of times (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x032218BA),   .replyId=0x18DAF110,    .replyLen=1,    .replyOffset=0, .replyValOffset=0,      .replyScale=5,           	.replyScaleOffset=-50,  .replyDecimalDigits=0,  .replyMeasurementUnit={0xB0,'C',}                       }, //40		exhaust gas temperature (gasoline)
 		{.reqId=0x18DA10F1,	.reqLen=4,  .reqData=SWAP_UINT32(0x03221837),   .replyId=0x18DAF110,    .replyLen=1,    .replyOffset=0, .replyValOffset=0,    	.replyScale=5,              .replyScaleOffset=-50,  .replyDecimalDigits=1,  .replyMeasurementUnit={0xB0,'C',}                       }, //41		Catalytic sensor temperature (gasoline)

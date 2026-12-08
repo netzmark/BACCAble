@@ -630,6 +630,10 @@ void processingStandardMessage(){
 					can_tx(&disableStartAndStopMsgHeader, disableStartAndStopMsgData);
 					onboardLed_blue_on();
 				}
+				if (rx_msg_header.DLC >= 8) {
+					memcpy(last_cool_raw_data, rx_msg_data, 8);
+					new_cool_flag = 1;
+				}
 			#endif
 			// Bonnet Status is on byte0 bit 4
 			// driver door Fail status is on byte0 bit 3

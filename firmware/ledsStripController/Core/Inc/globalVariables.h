@@ -204,6 +204,9 @@
 		extern uint8_t last_424_raw_data[8];	// stores entire 41A frame data,		@netzmark
 		extern volatile uint8_t new_424_flag;	// info that 41A has been refreshed,	@netzmark
 		extern uint8_t batteryStateOfChargeBCM;	//battery charge % 						@netzmark added to read SoC from BCM
+		extern uint8_t last_cool_raw_data[8];	// stores entire 4B1 frame data,		@netzmark added for coolProcess control
+		extern volatile uint8_t new_cool_flag;	// info that 4B1 has been refreshed,	@netzmark added for coolProcess control
+
 
 		extern uint8_t dieselEngineRegenerationMode; //0=None, 1=DPF_REGEN_LO, 2=DPF_REGEN_HI, 3=NSC_DE_NOX_REGEN, 4=NSC_DE_SOX_REGEN, 5=SCR_HEATUP_STRATEGY
 

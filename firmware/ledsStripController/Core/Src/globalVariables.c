@@ -257,9 +257,11 @@ const char *FW_VERSION=_FW_VERSION;
 
 	uint8_t last_41A_raw_data[8]={0};	// stores entire 41A frame data, 		@netzmark
 	volatile uint8_t new_41A_flag=0;	// info that 41A has been refreshed,	@netzmark
-	uint8_t last_424_raw_data[8]={0};	// stores entire 41A frame data,		@netzmark
-	volatile uint8_t new_424_flag=0;	// info that 41A has been refreshed,	@netzmark
+	uint8_t last_424_raw_data[8]={0};	// stores entire 424 frame data,		@netzmark
+	volatile uint8_t new_424_flag=0;	// info that 424 has been refreshed,	@netzmark
 	uint8_t batteryStateOfChargeBCM=0;  //battery charge % 						@netzmark added to read SoC from BCM
+	uint8_t last_cool_raw_data[8]={0};	// stores entire 4B1 frame data,		@netzmark
+	volatile uint8_t new_cool_flag=0;	// info that 4B1 has been refreshed,	@netzmark
 
 	uint8_t dieselEngineRegenerationMode=0; //0=None, 1=DPF_REGEN_LO, 2=DPF_REGEN_HI, 3=NSC_DE_NOX_REGEN, 4=NSC_DE_SOX_REGEN, 5=SCR_HEATUP_STRATEGY
 

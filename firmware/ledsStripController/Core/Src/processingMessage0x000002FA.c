@@ -128,13 +128,14 @@ void handleMenuStepUp(uint8_t jumpTen) {
 			dashboardPageIndex = getPreviousVisibleParam(dashboardPageIndex);
 			sendDashboardPageToSlaveBaccable();
 		}
-				else if (main_dashboardPageIndex == 4) {
+		else if (main_dashboardPageIndex == 4) {
 			uint8_t step = jumpTen ? 10 : 1;
 			setup_dashboardPageIndex = (setup_dashboardPageIndex >= step) ? (setup_dashboardPageIndex - step) : (total_pages_in_setup_dashboard_menu - 1);
 			sendSetupDashboardPageToSlaveBaccable();
 		} else if (main_dashboardPageIndex == 5) {
 			uint8_t step = jumpTen ? 10 : 1;
-			params_setup_dashboardPageIndex = (params_setup_dashboardPageIndex >= step) ? (params_setup_dashboardPageIndex - step) : (total_pages_in_params_setup_dashboard_menu - 1);
+			//params_setup_dashboardPageIndex = (params_setup_dashboardPageIndex >= step) ? (params_setup_dashboardPageIndex - step) : (total_pages_in_params_setup_dashboard_menu - 1);
+			params_setup_dashboardPageIndex = (params_setup_dashboardPageIndex >= step) ? (params_setup_dashboardPageIndex - step) : (total_pages_in_params_setup_dashboard_menu);
 			sendParamsSetupDashboardPageToSlaveBaccable();
 		}
 	}

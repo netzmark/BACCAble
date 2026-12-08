@@ -360,13 +360,19 @@
 		// Weak stub: no-op when private implementation is not linked
 	}
 
+	__weak void coolControlProcess(void) {
+		// @netzmark: private module for improved engine cool control
+		// Weak stub: no-op when private implementation is not linked
+	}
+
 	void C1baccablePeriodicCheck(){
 		#ifndef DISABLE_LOW_CONSUME
 			lowConsume_process();
 		#endif
 		dnaMemoryProcess(); //DNA memory 18/10/2026
 		ibsChargerProcess(); // @netzmark: private module for IBS charger
- 
+		coolControlProcess(); // @netzmark: private module for improved engine cool control
+
 /*
  * @netzmark - to improve battery charging
  * code moved to the private module
@@ -1159,13 +1165,16 @@
 		return 1; //not correctly applied
 	}
 
-uint8_t isMainMenuItemVisible(uint8_t idx) {
+uint8_t isMainMenuItemVisible(uint8_t idx) { //visibility in Quick Actions and Service/Tools menu
     switch (idx) {
+    	//case 6: return 0; // to hide disable immobilizer
         case 7:  return function_dyno_mode_master_enabled;
-        case 8:  return function_esc_tc_customizator_enabled;
+        //case 8:  return function_esc_tc_customizator_enabled;
+        case 8:  return 0; // hidden in menu as it is controlled with physical buttons
         case 9:  return function_front_brake_forcer_master;
         case 10: return function_4wd_disabler_enabled;
-        case 11: return HAS_function_enabled;
+        //case 11: return HAS_function_enabled;
+        case 11:  return 0; // hidden in menu as it is controlled with physical buttons
         case 12: return (QV_exhaust_flap_function_enabled > 0);
         case 14: return function_read_faults_enabled;
         case 15: return function_clear_faults_enabled;
